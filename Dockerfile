@@ -22,7 +22,9 @@ RUN chmod +x start.sh healthcheck.sh
 
 USER aral
 EXPOSE 8000
-VOLUME ["/data"]
+
+# Note: no docker VOLUME here. Railway rejects it; mount a Railway Volume at /data instead.
+# For plain Docker, use: docker run -v aral_data:/data ...
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD ["/app/healthcheck.sh"]
 
