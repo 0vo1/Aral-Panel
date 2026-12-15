@@ -18,6 +18,7 @@ const PROTOCOLS = ['vless', 'vmess', 'trojan', 'shadowsocks'];
 const NETWORKS = ['tcp', 'ws', 'grpc', 'xhttp', 'h2'];
 const SECURITIES = ['none', 'tls', 'reality'];
 const RESET_FA = { no_reset: 'بدون ریست', daily: 'روزانه', weekly: 'هفتگی', monthly: 'ماهانه' };
+const ROLE_FA = { owner: 'مالک', admin: 'مدیر', reseller: 'نماینده' };
 
 function formatBytes(n) {
   n = Number(n || 0);
@@ -55,7 +56,7 @@ async function api(path, opts = {}) {
   const text = await res.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-  if (res.status === 401) {
+  if (res.status === 401 && path !== '/api/auth/login') {
     clearSession();
     renderLogin();
     throw new Error('نشست منقضی شد؛ دوباره وارد شوید');
@@ -68,6 +69,37 @@ function clearSession() {
   state.token = null;
   state.admin = null;
   localStorage.removeItem('aral_token');
+}
+
+/* ---------------- api status pill ---------------- */
+function setApiStatus(mode, text) {
+  $$('.api-status').forEach((el) => {
+    el.className = 'api-status is-' + mode;
+    const t = el.querySelector('.api-text');
+    if (t) t.textContent = text;
+  });
+}
+async function checkHealth() {
+  setApiStatus('checking', 'API CHECK…');
+  try {
+    const res = await fetch('/health');
+    if (!res.ok) throw new Error('bad');
+    setApiStatus('ok', 'API ONLINE');
+  } catch {
+    setApiStatus('err', 'API OFFLINE');
+  }
+}
+function apiPillHtml() {
+  return '<span class="api-status is-checking"><span class="api-dot"></span><span class="api-text">API CHECK…</span></span>';
+}
+function brandHtml(sub) {
+  return `<div class="brand"><span class="logo"></span><div><h1>ARAL<b>PANEL</b></h1><small>${esc(sub)}</small></div></div>`;
+}
+let healthTimer = null;
+function startHealthLoop() {
+  if (healthTimer) clearInterval(healthTimer);
+  checkHealth();
+  healthTimer = setInterval(checkHealth, 30000);
 }
 
 /* ---------------- modal ---------------- */
@@ -90,7 +122,7 @@ function openModal(title, bodyHtml, onSubmit) {
 }
 function closeModal() { $('#modal-root').innerHTML = ''; }
 function checkList(name, items, selected = []) {
-  if (!items.length) return '<div class="muted">موردی موجود نیست</div>';
+  if (!items.length) return '<div class="muted" style="font-size:12px">موردی موجود نیست</div>';
   return `<div class="checks">${items.map((it) => `
     <label class="check"><input type="checkbox" name="${name}" value="${it.value}" ${selected.includes(it.value) ? 'checked' : ''}/> ${esc(it.label)}</label>`).join('')}</div>`;
 }
@@ -100,18 +132,23 @@ function selectHtml(name, options, selected, allowEmpty = false) {
 }
 
 /* ---------------- auth screens ---------------- */
-function authCard(inner, title, sub) {
-  $('#app').innerHTML = `<div class="auth-wrap"><div class="auth-card">
-    <div class="brand"><div class="logo">A</div><div><h1>ARAL</h1><small>${esc(sub)}</small></div></div>
-    <h3 style="margin:0 0 14px">${esc(title)}</h3>${inner}</div></div>`;
+function authScreen(title, sub, inner) {
+  $('#app').innerHTML = `<div class="auth-wrap"><div class="auth-shell">
+    <div class="auth-top">${brandHtml('Proxy Control')}${apiPillHtml()}</div>
+    <div class="auth-card glass">
+      <h2 class="auth-title">${esc(title)}</h2>
+      <p class="auth-sub">${esc(sub)}</p>
+      ${inner}
+      <div class="auth-foot">ARAL · SECURE PANEL</div>
+    </div></div></div>`;
+  startHealthLoop();
 }
 function renderSetup() {
-  authCard(`<form id="setup-form">
+  authScreen('راه‌اندازی اولیه', 'حساب مالک پنل را بسازید. این حساب دسترسی کامل دارد.', `<form id="setup-form" class="auth-form">
     <div class="field"><label>نام کاربری مدیر اصلی</label><input class="input" name="username" autocomplete="username" required /></div>
     <div class="field"><label>رمز عبور (حداقل ۶ کاراکتر)</label><input class="input" name="password" type="password" autocomplete="new-password" minlength="6" required /></div>
-    <div class="field"><label>تکرار رمز عبور</label><input class="input" name="confirm" type="password" required /></div>
-    <button class="btn primary" style="width:100%;justify-content:center">راه‌اندازی پنل</button></form>`,
-    'راه‌اندازی اولیه', 'پنل مدیریت پروکسی');
+    <div class="field"><label>تکرار رمز عبور</label><input class="input" name="confirm" type="password" autocomplete="new-password" required /></div>
+    <button class="btn primary">راه‌اندازی پنل ←</button></form>`);
   $('#setup-form').onsubmit = async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
@@ -125,11 +162,10 @@ function renderSetup() {
   };
 }
 function renderLogin() {
-  authCard(`<form id="login-form">
+  authScreen('ورود به پنل', 'برای مدیریت کاربران و اشتراک‌ها وارد شوید.', `<form id="login-form" class="auth-form">
     <div class="field"><label>نام کاربری</label><input class="input" name="username" autocomplete="username" required /></div>
     <div class="field"><label>رمز عبور</label><input class="input" name="password" type="password" autocomplete="current-password" required /></div>
-    <button class="btn primary" style="width:100%;justify-content:center">ورود</button></form>`,
-    'ورود به پنل', 'پنل مدیریت پروکسی');
+    <button class="btn primary">ورود ←</button></form>`);
   $('#login-form').onsubmit = async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
@@ -144,106 +180,158 @@ function renderLogin() {
 
 /* ---------------- shell ---------------- */
 const NAV = [
-  ['overview', 'داشبورد', '◈', ['owner', 'admin', 'reseller']],
-  ['users', 'کاربران', '◉', ['owner', 'admin', 'reseller']],
-  ['groups', 'گروه‌ها', '▦', ['owner', 'admin', 'reseller']],
-  ['inbounds', 'اینباندها', '⇄', ['owner', 'admin', 'reseller']],
-  ['hosts', 'هاست‌ها', '⌂', ['owner', 'admin', 'reseller']],
-  ['nodes', 'نودها', '⬡', ['owner', 'admin', 'reseller']],
-  ['team', 'مدیران', '♟', ['owner', 'admin']],
-  ['settings', 'تنظیمات', '⚙', ['owner', 'admin', 'reseller']],
+  ['overview', 'داشبورد', '◈', '01', ['owner', 'admin', 'reseller']],
+  ['users', 'کاربران', '◉', '02', ['owner', 'admin', 'reseller']],
+  ['groups', 'گروه‌ها', '▦', '03', ['owner', 'admin', 'reseller']],
+  ['inbounds', 'اینباندها', '⇄', '04', ['owner', 'admin', 'reseller']],
+  ['hosts', 'هاست‌ها', '⌂', '05', ['owner', 'admin', 'reseller']],
+  ['nodes', 'نودها', '⬡', '06', ['owner', 'admin', 'reseller']],
+  ['team', 'مدیران', '♟', '07', ['owner', 'admin']],
+  ['settings', 'تنظیمات', '⚙', '08', ['owner', 'admin', 'reseller']],
 ];
 function renderShell() {
   const admin = state.admin;
-  const roleFa = { owner: 'مالک', admin: 'مدیر', reseller: 'نماینده' }[admin.role] || admin.role;
-  const nav = NAV.filter((n) => n[3].includes(admin.role)).map(([key, label, icon]) => `
-    <button class="nav-btn ${state.view === key ? 'active' : ''}" onclick="A.go('${key}')"><span>${icon}</span>${label}</button>`).join('');
-  $('#app').innerHTML = `<div class="shell">
-    <aside class="side">
-      <div class="brand"><div class="logo">A</div><div><h1>ARAL</h1><small>${roleFa}</small></div></div>
-      ${nav}
-      <div class="side-foot">وارد شده: <b>${esc(admin.username)}</b>
-        <button class="btn small" style="width:100%;justify-content:center" onclick="A.logout()">خروج</button></div>
-    </aside>
-    <main class="main"><div class="topbar"><h2 id="page-title"></h2>
-      <div class="who"><span class="chip">${roleFa}</span></div></div>
-      <div id="view"></div></main></div>`;
+  const roleFa = ROLE_FA[admin.role] || admin.role;
+  const nav = NAV.filter((n) => n[4].includes(admin.role)).map(([key, label, icon, num]) => `
+    <button class="nav-btn ${state.view === key ? 'active' : ''}" onclick="A.go('${key}')">
+      <span class="ico">${num}</span><span>${label}</span></button>`).join('');
+  $('#app').innerHTML = `<div class="app">
+    <header class="topbar glass">
+      <div class="top-right">${brandHtml('Proxy Control')}</div>
+      <div class="top-right">
+        ${apiPillHtml()}
+        <span class="top-tag">XRAY · VLESS · VMESS · TROJAN · SS</span>
+        <span class="top-user"><i></i>${esc(admin.username)}</span>
+      </div>
+    </header>
+    <div class="shell">
+      <aside class="side glass">
+        <div class="side-label">NAVIGATION <span>/</span></div>
+        ${nav}
+        <div class="side-foot">
+          <b>@${esc(admin.username)} · ${roleFa}</b>
+          <button class="btn ghost small" onclick="A.logout()">خروج از حساب</button>
+        </div>
+      </aside>
+      <main class="main">
+        <div class="page-head">
+          <div class="ttl"><span class="step-num" id="page-num">01</span><h2 id="page-title"></h2></div>
+          <div class="head-actions" id="page-actions"></div>
+        </div>
+        <div id="view"></div>
+        <div class="foot"><span class="dot"></span>ARAL PANEL · V1.0.0</div>
+      </main>
+    </div></div>`;
+  startHealthLoop();
+}
+function setPage(title, num, actions = '') {
+  $('#page-title').textContent = title;
+  $('#page-num').textContent = num;
+  $('#page-actions').innerHTML = actions;
 }
 function setView(html) { $('#view').innerHTML = html; }
+function viewLoading() { setView('<div class="panel"><div class="loading">در حال بارگذاری</div></div>'); }
+function emptyState(text, extra = '') {
+  return `<div class="empty"><span class="emoji">//</span><div>${esc(text)}</div>${extra}</div>`;
+}
+function statusChip(status) {
+  return `<span class="chip ${STATUS_CLASS[status] || ''}">${STATUS_FA[status] || esc(status)}</span>`;
+}
+
 async function go(view) {
   state.view = view;
   const item = NAV.find((n) => n[0] === view);
   renderShell();
-  $('#page-title').textContent = item ? item[1] : '';
-  setView('<div class="empty">در حال بارگذاری…</div>');
-  try { await VIEWS[view](); } catch (err) { setView(`<div class="card">${esc(err.message)}</div>`); }
+  setPage(item ? item[1] : '', item ? item[3] : '01');
+  viewLoading();
+  try { await VIEWS[view](); } catch (err) { setView(`<div class="panel"><div class="empty">${esc(err.message)}</div></div>`); }
 }
 
 /* ---------------- views ---------------- */
 const VIEWS = {};
 
 VIEWS.overview = async () => {
-  const s = await api('/api/system/stats');
+  const [s, groups, inbounds] = await Promise.all([api('/api/system/stats'), api('/api/groups'), api('/api/inbounds')]);
+  state.data.groups = groups; state.data.inbounds = inbounds;
+  setPage('داشبورد', '01', '<button class="btn primary small" onclick="A.go(\'users\')">مدیریت کاربران ←</button>');
+  const activeCount = s.users_by_status.active || 0;
+  const cards = `
+    <div class="panel stat"><div class="label"><span>USERS TOTAL</span><i></i></div>
+      <div class="value">${s.users_total}</div><div class="meta">کل کاربران ثبت‌شده</div></div>
+    <div class="panel stat neon"><div class="label"><span>ACTIVE USERS</span><i></i></div>
+      <div class="value">${activeCount}</div><div class="meta">کاربران فعال</div></div>
+    <div class="panel stat accent"><div class="label"><span>TRAFFIC USED</span><i></i></div>
+      <div class="value">${formatBytes(s.used_traffic)}</div><div class="meta">مصرف کل ثبت‌شده</div></div>
+    <div class="panel stat"><div class="label"><span>NODES</span><i></i></div>
+      <div class="value">${s.nodes_connected}<small> / ${s.nodes_total}</small></div><div class="meta">نودهای متصل از کل</div></div>`;
   const max = Math.max(1, ...s.top_users.map((u) => u.used_traffic || 0));
-  const cards = [
-    ['کل کاربران', s.users_total, ''],
-    ['کاربران فعال', s.users_by_status.active || 0, ''],
-    ['مصرف کل', formatBytes(s.used_traffic), ''],
-    ['نودهای متصل', `${s.nodes_connected} / ${s.nodes_total}`, ''],
-  ].map(([l, v]) => `<div class="card stat"><div class="label">${l}</div><div class="value">${esc(v)}</div></div>`).join('');
   const bars = s.top_users.length ? s.top_users.map((u) => `<div class="bar-row">
-      <span>${esc(u.username)}</span><div class="bar"><i style="width:${Math.round((u.used_traffic || 0) / max * 100)}%"></i></div>
-      <span class="muted" style="text-align:left">${formatBytes(u.used_traffic)}</span></div>`).join('')
-    : '<div class="empty">هنوز مصرفی ثبت نشده است</div>';
+      <span class="name">${esc(u.username)}</span>
+      <div class="bar"><i style="width:${Math.max(2, Math.round((u.used_traffic || 0) / max * 100))}%"></i></div>
+      <span class="val">${formatBytes(u.used_traffic)}</span></div>`).join('')
+    : emptyState('هنوز مصرفی ثبت نشده است', '<div class="code">waiting for first node report…</div>');
+  const quick = `
+    <button class="panel" style="text-align:right;cursor:pointer;border:1px solid var(--hairline)" onclick="A.newUser()">
+      <div class="panel-title" style="margin-bottom:4px"><span class="bar"></span>کاربر جدید</div>
+      <div class="muted" style="font-size:12px">ساخت حساب کاربری و اتصال آن به گروه</div></button>
+    <button class="panel" style="text-align:right;cursor:pointer;border:1px solid var(--hairline)" onclick="A.editInbound(null)">
+      <div class="panel-title" style="margin-bottom:4px"><span class="bar"></span>اینباند جدید</div>
+      <div class="muted" style="font-size:12px">افزودن VLESS / VMess / Trojan / SS</div></button>
+    <button class="panel" style="text-align:right;cursor:pointer;border:1px solid var(--hairline)" onclick="A.editGroup(null)">
+      <div class="panel-title" style="margin-bottom:4px"><span class="bar"></span>گروه جدید</div>
+      <div class="muted" style="font-size:12px">تعریف پلن و اینباندهای آن</div></button>
+    <button class="panel" style="text-align:right;cursor:pointer;border:1px solid var(--hairline)" onclick="A.go('nodes')">
+      <div class="panel-title" style="margin-bottom:4px"><span class="bar"></span>نودها</div>
+      <div class="muted" style="font-size:12px">${s.nodes_total} نود · ${s.groups} گروه · ${s.inbounds} اینباند</div></button>`;
   setView(`<div class="grid cols-4">${cards}</div>
-    <div class="section-head"><h3>پرمصرف‌ترین کاربران</h3>
-      <span class="muted">گروه‌ها: ${s.groups} · اینباندها: ${s.inbounds}</span></div>
-    <div class="card">${bars}</div>`);
+    <div class="grid cols-2" style="margin-top:12px">
+      <div class="panel"><h3 class="panel-title"><span class="bar"></span>پرمصرف‌ترین کاربران</h3>${bars}</div>
+      <div class="panel"><h3 class="panel-title"><span class="bar"></span>دسترسی سریع</h3>
+        <div class="grid cols-2" style="gap:8px">${quick}</div></div>
+    </div>`);
 };
 
 VIEWS.users = async () => {
   const [res, groups] = await Promise.all([api('/api/users'), api('/api/groups')]);
   state.data.groups = groups;
   state.data.users = res.items;
-  renderUsersTable(res.items, res.total);
-  const search = $('#user-search');
-  if (search) search.oninput = () => {
-    const q = search.value.trim().toLowerCase();
-    renderUsersTable(res.items.filter((u) => u.username.toLowerCase().includes(q)), res.total, true);
-  };
+  renderUsersView(res.items, res.total);
 };
-function renderUsersTable(items, total, keepFilter = false) {
-  const admin = state.admin;
+
+function renderUsersView(items, total) {
+  setPage('کاربران', '02', `
+    <input class="input" id="user-search" placeholder="جستجوی کاربر…" style="width:200px" value="${esc($('#user-search') ? $('#user-search').value : '')}" />
+    <span class="chip">${total} کاربر</span>
+    <button class="btn primary small" onclick="A.newUser()">+ کاربر جدید</button>`);
   const rows = items.map((u) => `<tr>
-    <td><b>${esc(u.username)}</b>${u.online_at ? ' <span class="chip ok">آنلاین</span>' : ''}
-      ${u.note ? `<div class="muted" style="font-size:11px">${esc(u.note)}</div>` : ''}</td>
-    <td><span class="chip ${STATUS_CLASS[u.status] || ''}">${STATUS_FA[u.status] || u.status}</span></td>
-    <td>${formatBytes(u.used_traffic)} <span class="muted">/ ${u.data_limit ? formatBytes(u.data_limit) : '∞'}</span></td>
-    <td>${u.expire_at ? formatDate(u.expire_at) : '—'}</td>
-    <td>${u.groups.map((g) => `<span class="chip">${esc(g.name)}</span>`).join(' ') || '—'}</td>
+    <td><b>${esc(u.username)}</b> ${u.online_at ? '<span class="chip ok">آنلاین</span>' : ''}
+      ${u.note ? `<div class="sub">${esc(u.note)}</div>` : ''}</td>
+    <td>${statusChip(u.status)}</td>
+    <td class="usage"><b>${formatBytes(u.used_traffic)}</b> <span class="muted">/ ${u.data_limit ? formatBytes(u.data_limit) : '∞'}</span>
+      <div class="bar" style="margin-top:4px;width:110px"><i style="width:${u.data_limit ? Math.min(100, Math.round((u.used_traffic / u.data_limit) * 100)) : 0}%"></i></div></td>
+    <td class="usage">${u.expire_at ? formatDate(u.expire_at) : '—'}</td>
+    <td>${u.groups.map((g) => `<span class="chip">${esc(g.name)}</span>`).join(' ') || '<span class="muted">—</span>'}</td>
     <td><div class="row-actions">
-      <button class="btn small" onclick="A.editUser(${u.id})">ویرایش</button>
-      <button class="btn small" onclick="A.subLink(${u.id})">لینک ساب</button>
-      <button class="btn small" onclick="A.resetTraffic(${u.id})">ریست مصرف</button>
-      <button class="btn small danger" onclick="A.delUser(${u.id})">حذف</button>
+      <button class="btn ghost small" onclick="A.editUser(${u.id})">ویرایش</button>
+      <button class="btn ghost small" onclick="A.subLink(${u.id})">ساب</button>
+      <button class="btn ghost small" onclick="A.resetTraffic(${u.id})">ریست مصرف</button>
+      <button class="btn danger small" onclick="A.delUser(${u.id})">حذف</button>
     </div></td></tr>`).join('');
-  const searchVal = keepFilter && $('#user-search') ? $('#user-search').value : '';
-  setView(`<div class="section-head">
-      <div style="display:flex;gap:8px;align-items:center">
-        <input class="input" id="user-search" placeholder="جستجوی کاربر…" style="width:220px" value="${esc(searchVal)}" />
-        <span class="muted">${total} کاربر</span></div>
-      <button class="btn primary" onclick="A.newUser()">+ کاربر جدید</button></div>
-    <div class="table-wrap">${items.length ? `<table><thead><tr>
+  setView(`<div class="table-wrap">${items.length ? `<div class="table-scroll"><table><thead><tr>
       <th>کاربر</th><th>وضعیت</th><th>مصرف</th><th>انقضا</th><th>گروه‌ها</th><th>عملیات</th></tr></thead>
-      <tbody>${rows}</tbody></table>` : '<div class="empty">کاربری وجود ندارد</div>'}</div>`);
+      <tbody>${rows}</tbody></table></div>` : emptyState('هنوز کاربری ساخته نشده است', '<div class="code">users = 0</div>')}</div>`);
   const search = $('#user-search');
-  if (search) search.oninput = () => {
-    const q = search.value.trim().toLowerCase();
-    const filtered = (state.data.users || []).filter((u) => u.username.toLowerCase().includes(q));
-    renderUsersTable(filtered, total, true);
-    const el = $('#user-search'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
-  };
+  if (search) {
+    search.oninput = () => {
+      const q = search.value.trim().toLowerCase();
+      const filtered = (state.data.users || []).filter((u) => u.username.toLowerCase().includes(q));
+      renderUsersView(filtered, total);
+      const el = $('#user-search');
+      if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+    };
+  }
 }
+
 function userForm(u, groups) {
   const gb = u && u.data_limit ? +(u.data_limit / 1073741824).toFixed(2) : '';
   const exp = u && u.expire_at ? new Date(u.expire_at).toISOString().slice(0, 16) : '';
@@ -286,107 +374,121 @@ function parseUserForm(fd) {
 VIEWS.groups = async () => {
   const [groups, inbounds] = await Promise.all([api('/api/groups'), api('/api/inbounds')]);
   state.data.groups = groups; state.data.inbounds = inbounds;
+  setPage('گروه‌ها', '03', `<span class="chip">${groups.length} گروه</span>
+    <button class="btn primary small" onclick="A.editGroup(null)">+ گروه جدید</button>`);
   const rows = groups.map((g) => `<tr>
     <td><b>${esc(g.name)}</b></td><td class="muted">${esc(g.description || '—')}</td>
-    <td>${g.inbounds.map((i) => `<span class="chip">${esc(i.tag)}</span>`).join(' ') || '—'}</td>
+    <td>${g.inbounds.map((i) => `<span class="chip">${esc(i.tag)}</span>`).join(' ') || '<span class="muted">—</span>'}</td>
     <td><span class="chip ${g.is_disabled ? 'bad' : 'ok'}">${g.is_disabled ? 'غیرفعال' : 'فعال'}</span></td>
-    <td><div class="row-actions"><button class="btn small" onclick="A.editGroup(${g.id})">ویرایش</button>
-      <button class="btn small danger" onclick="A.delGroup(${g.id})">حذف</button></div></td></tr>`).join('');
-  setView(`<div class="section-head"><span class="muted">${groups.length} گروه</span>
-    <button class="btn primary" onclick="A.editGroup(null)">+ گروه جدید</button></div>
-    <div class="table-wrap">${groups.length ? `<table><thead><tr><th>نام</th><th>توضیح</th><th>اینباندها</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">گروهی وجود ندارد</div>'}</div>`);
+    <td><div class="row-actions"><button class="btn ghost small" onclick="A.editGroup(${g.id})">ویرایش</button>
+      <button class="btn danger small" onclick="A.delGroup(${g.id})">حذف</button></div></td></tr>`).join('');
+  setView(`<div class="table-wrap">${groups.length ? `<div class="table-scroll"><table><thead><tr>
+    <th>نام</th><th>توضیح</th><th>اینباندها</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    : emptyState('گروهی وجود ندارد؛ ابتدا یک گروه بسازید.', '<div class="code">groups = 0</div>')}</div>`);
 };
 
 VIEWS.inbounds = async () => {
   const [inbounds, nodes] = await Promise.all([api('/api/inbounds'), api('/api/nodes')]);
   state.data.inbounds = inbounds; state.data.nodes = nodes;
+  setPage('اینباندها', '04', `<span class="chip">${inbounds.length} اینباند</span>
+    <button class="btn primary small" onclick="A.editInbound(null)">+ اینباند جدید</button>`);
   const rows = inbounds.map((i) => `<tr>
-    <td><b>${esc(i.tag)}</b>${i.remark ? `<div class="muted" style="font-size:11px">${esc(i.remark)}</div>` : ''}</td>
-    <td>${esc(i.protocol)}</td><td>${i.port}</td><td>${esc(i.network)}</td>
-    <td>${esc(i.security)}</td><td>${esc(i.node_name || 'نود اصلی')}</td><td>${i.host_count}</td>
+    <td><b>${esc(i.tag)}</b>${i.remark ? `<div class="sub">${esc(i.remark)}</div>` : ''}</td>
+    <td><span class="chip">${esc(i.protocol)}</span></td><td class="usage">${i.port}</td>
+    <td class="usage">${esc(i.network)}</td><td class="usage">${esc(i.security)}</td>
+    <td>${esc(i.node_name || 'نود اصلی')}</td><td class="usage">${i.host_count}</td>
     <td><span class="chip ${i.is_disabled ? 'bad' : 'ok'}">${i.is_disabled ? 'غیرفعال' : 'فعال'}</span></td>
-    <td><div class="row-actions"><button class="btn small" onclick="A.editInbound(${i.id})">ویرایش</button>
-      <button class="btn small danger" onclick="A.delInbound(${i.id})">حذف</button></div></td></tr>`).join('');
-  setView(`<div class="section-head"><span class="muted">${inbounds.length} اینباند</span>
-    <button class="btn primary" onclick="A.editInbound(null)">+ اینباند جدید</button></div>
-    <div class="table-wrap">${inbounds.length ? `<table><thead><tr><th>تگ</th><th>پروتکل</th><th>پورت</th><th>شبکه</th><th>امنیت</th><th>نود</th><th>هاست</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">اینباندی وجود ندارد</div>'}</div>`);
+    <td><div class="row-actions"><button class="btn ghost small" onclick="A.editInbound(${i.id})">ویرایش</button>
+      <button class="btn danger small" onclick="A.delInbound(${i.id})">حذف</button></div></td></tr>`).join('');
+  setView(`<div class="table-wrap">${inbounds.length ? `<div class="table-scroll"><table><thead><tr>
+    <th>تگ</th><th>پروتکل</th><th>پورت</th><th>شبکه</th><th>امنیت</th><th>نود</th><th>هاست</th><th>وضعیت</th><th>عملیات</th></tr></thead>
+    <tbody>${rows}</tbody></table></div>` : emptyState('اینباندی ثبت نشده است', '<div class="code">inbounds = 0</div>')}</div>`);
 };
 
 VIEWS.hosts = async () => {
   const [hosts, inbounds] = await Promise.all([api('/api/hosts'), api('/api/inbounds')]);
   state.data.hosts = hosts; state.data.inbounds = inbounds;
+  setPage('هاست‌ها', '05', `<span class="chip">${hosts.length} هاست</span>
+    <button class="btn primary small" onclick="A.editHost(null)">+ هاست جدید</button>`);
   const rows = hosts.map((h) => `<tr>
-    <td><b>${esc(h.remark)}</b></td><td>${esc(h.inbound_tag || h.inbound_id)}</td>
-    <td class="code" style="direction:ltr;text-align:right">${esc(h.address)}:${h.port || '—'}</td>
-    <td>${esc(h.sni || '—')}</td><td>${esc(h.path || '—')}</td><td>${esc(h.security || '—')}</td>
+    <td><b>${esc(h.remark)}</b></td><td><span class="chip">${esc(h.inbound_tag || h.inbound_id)}</span></td>
+    <td class="usage">${esc(h.address)}:${h.port || '—'}</td>
+    <td class="usage">${esc(h.sni || '—')}</td><td class="usage">${esc(h.path || '—')}</td><td class="usage">${esc(h.security || '—')}</td>
     <td><span class="chip ${h.is_disabled ? 'bad' : 'ok'}">${h.is_disabled ? 'غیرفعال' : 'فعال'}</span></td>
-    <td><div class="row-actions"><button class="btn small" onclick="A.editHost(${h.id})">ویرایش</button>
-      <button class="btn small danger" onclick="A.delHost(${h.id})">حذف</button></div></td></tr>`).join('');
-  setView(`<div class="section-head"><span class="muted">${hosts.length} هاست</span>
-    <button class="btn primary" onclick="A.editHost(null)">+ هاست جدید</button></div>
-    <div class="table-wrap">${hosts.length ? `<table><thead><tr><th>نام</th><th>اینباند</th><th>آدرس</th><th>SNI</th><th>مسیر</th><th>امنیت</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">هاستی ثبت نشده است</div>'}</div>`);
+    <td><div class="row-actions"><button class="btn ghost small" onclick="A.editHost(${h.id})">ویرایش</button>
+      <button class="btn danger small" onclick="A.delHost(${h.id})">حذف</button></div></td></tr>`).join('');
+  setView(`<div class="table-wrap">${hosts.length ? `<div class="table-scroll"><table><thead><tr>
+    <th>نام</th><th>اینباند</th><th>آدرس</th><th>SNI</th><th>مسیر</th><th>امنیت</th><th>وضعیت</th><th>عملیات</th></tr></thead>
+    <tbody>${rows}</tbody></table></div>` : emptyState('هاستی ثبت نشده است؛ بدون هاست، آدرس پیش‌فرض پنل استفاده می‌شود.', '<div class="code">hosts = 0</div>')}</div>`);
 };
 
 VIEWS.nodes = async () => {
   const nodes = await api('/api/nodes');
   state.data.nodes = nodes;
+  setPage('نودها', '06', `<span class="chip">${nodes.length} نود</span>
+    <button class="btn primary small" onclick="A.newNode()">+ نود جدید</button>`);
   const rows = nodes.map((n) => `<tr>
     <td><b>${esc(n.name)}</b></td>
-    <td class="code" style="direction:ltr;text-align:right">${esc(n.address)}${n.port ? ':' + n.port : ''}</td>
-    <td><span class="chip ${STATUS_CLASS[n.status] || ''}">${STATUS_FA[n.status] || n.status}</span>
-      ${n.message ? `<div class="muted" style="font-size:11px">${esc(n.message)}</div>` : ''}</td>
-    <td>${formatDate(n.last_seen_at)}</td>
-    <td>↑ ${formatBytes(n.usage_up)} · ↓ ${formatBytes(n.usage_down)}</td>
+    <td class="usage">${esc(n.address)}${n.port ? ':' + n.port : ''}</td>
+    <td>${statusChip(n.status)}${n.message ? `<div class="sub">${esc(n.message)}</div>` : ''}</td>
+    <td class="usage">${formatDate(n.last_seen_at)}</td>
+    <td class="usage">↑ ${formatBytes(n.usage_up)} · ↓ ${formatBytes(n.usage_down)}</td>
     <td><div class="row-actions">
-      ${n.secret ? `<button class="btn small" onclick="A.nodeHelp(${n.id})">راه‌اندازی</button>` : ''}
-      <button class="btn small" onclick="A.toggleNode(${n.id}, '${n.status === 'disabled' ? 'connecting' : 'disabled'}')">${n.status === 'disabled' ? 'فعال‌سازی' : 'غیرفعال'}</button>
-      <button class="btn small danger" onclick="A.delNode(${n.id})">حذف</button></div></td></tr>`).join('');
-  setView(`<div class="section-head"><span class="muted">${nodes.length} نود</span>
-    <button class="btn primary" onclick="A.newNode()">+ نود جدید</button></div>
-    <div class="table-wrap">${nodes.length ? `<table><thead><tr><th>نام</th><th>آدرس</th><th>وضعیت</th><th>آخرین گزارش</th><th>مصرف</th><th>عملیات</th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">نودی ثبت نشده است. اینباندهای بدون نود روی خود پنل اجرا می‌شوند.</div>'}</div>`);
+      ${n.secret ? `<button class="btn ghost small" onclick="A.nodeHelp(${n.id})">راه‌اندازی</button>` : ''}
+      <button class="btn ghost small" onclick="A.toggleNode(${n.id}, '${n.status === 'disabled' ? 'connecting' : 'disabled'}')">${n.status === 'disabled' ? 'فعال‌سازی' : 'غیرفعال'}</button>
+      <button class="btn danger small" onclick="A.delNode(${n.id})">حذف</button></div></td></tr>`).join('');
+  setView(`<div class="table-wrap">${nodes.length ? `<div class="table-scroll"><table><thead><tr>
+    <th>نام</th><th>آدرس</th><th>وضعیت</th><th>آخرین گزارش</th><th>مصرف</th><th>عملیات</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    : emptyState('نودی ثبت نشده است. اینباندهای بدون نود روی خود پنل اجرا می‌شوند.', '<div class="code">nodes = 0</div>')}</div>`);
 };
 
 VIEWS.team = async () => {
   const admins = await api('/api/admins');
   state.data.admins = admins;
   const isOwner = state.admin.role === 'owner';
+  setPage('مدیران', '07', `<span class="chip">${admins.length} مدیر</span>
+    ${isOwner ? '<button class="btn primary small" onclick="A.editAdmin(null)">+ مدیر جدید</button>' : ''}`);
   const rows = admins.map((a) => `<tr>
     <td><b>${esc(a.username)}</b></td>
-    <td>${{ owner: 'مالک', admin: 'مدیر', reseller: 'نماینده' }[a.role] || a.role}</td>
+    <td><span class="chip">${ROLE_FA[a.role] || esc(a.role)}</span></td>
     <td><span class="chip ${a.status === 'active' ? 'ok' : 'bad'}">${a.status === 'active' ? 'فعال' : 'غیرفعال'}</span></td>
-    <td>${a.role === 'reseller' ? `${formatBytes(a.used_traffic)} / ${a.data_limit ? formatBytes(a.data_limit) : '∞'}` : '—'}</td>
-    <td>${a.expires_at ? formatDate(a.expires_at) : '—'}</td>
-    <td>${isOwner ? `<div class="row-actions"><button class="btn small" onclick="A.editAdmin(${a.id})">ویرایش</button>
-      ${a.id !== state.admin.id ? `<button class="btn small danger" onclick="A.delAdmin(${a.id})">حذف</button>` : ''}</div>` : '—'}</td></tr>`).join('');
-  setView(`<div class="section-head"><span class="muted">${admins.length} مدیر</span>
-    ${isOwner ? '<button class="btn primary" onclick="A.editAdmin(null)">+ مدیر جدید</button>' : ''}</div>
-    <div class="table-wrap"><table><thead><tr><th>نام کاربری</th><th>نقش</th><th>وضعیت</th><th>مصرف / سقف</th><th>انقضا</th><th>عملیات</th></tr></thead><tbody>${rows}</tbody></table></div>`);
+    <td class="usage">${a.role === 'reseller' ? `${formatBytes(a.used_traffic)} / ${a.data_limit ? formatBytes(a.data_limit) : '∞'}` : '—'}</td>
+    <td class="usage">${a.expires_at ? formatDate(a.expires_at) : '—'}</td>
+    <td>${isOwner ? `<div class="row-actions"><button class="btn ghost small" onclick="A.editAdmin(${a.id})">ویرایش</button>
+      ${a.id !== state.admin.id ? `<button class="btn danger small" onclick="A.delAdmin(${a.id})">حذف</button>` : ''}</div>` : '<span class="muted">—</span>'}</td></tr>`).join('');
+  setView(`<div class="table-wrap"><div class="table-scroll"><table><thead><tr>
+    <th>نام کاربری</th><th>نقش</th><th>وضعیت</th><th>مصرف / سقف</th><th>انقضا</th><th>عملیات</th></tr></thead><tbody>${rows}</tbody></table></div></div>`);
 };
 
 VIEWS.settings = async () => {
   const [settings, keys] = await Promise.all([api('/api/settings'), api('/api/api-keys')]);
   const isOwner = state.admin.role === 'owner';
   state.data.settings = settings;
-  const keyRows = keys.map((k) => `<tr><td>${esc(k.name)}</td><td class="code" style="direction:ltr;text-align:right">aral_${esc(k.prefix)}_…</td>
-    <td>${esc((k.scopes || []).join(', '))}</td><td>${formatDate(k.last_used_at)}</td>
-    <td><button class="btn small danger" onclick="A.delKey(${k.id})">حذف</button></td></tr>`).join('');
+  setPage('تنظیمات', '08', '<span class="chip">SYSTEM CONFIG</span>');
+  const keyRows = keys.map((k) => `<tr>
+    <td><b>${esc(k.name)}</b></td>
+    <td class="usage">aral_${esc(k.prefix)}_…</td>
+    <td>${esc((k.scopes || []).join(', '))}</td>
+    <td class="usage">${formatDate(k.last_used_at)}</td>
+    <td><button class="btn danger small" onclick="A.delKey(${k.id})">حذف</button></td></tr>`).join('');
   setView(`<div class="grid cols-2">
-    <div class="card"><h3 style="margin-top:0">تنظیمات عمومی</h3>
+    <div class="panel"><h3 class="panel-title"><span class="bar"></span>تنظیمات عمومی</h3>
       <form id="settings-form">
         <div class="field"><label>آدرس سرور پیش‌فرض برای لینک‌ها</label><input class="input" name="server_address" value="${esc(settings.server_address)}" ${isOwner ? '' : 'disabled'} /></div>
         <div class="field"><label>عنوان پیش‌فرض اشتراک</label><input class="input" name="sub_title" value="${esc(settings.sub_title)}" ${isOwner ? '' : 'disabled'} /></div>
         <div class="field"><label>لینک پشتیبانی</label><input class="input" name="support_url" value="${esc(settings.support_url || '')}" ${isOwner ? '' : 'disabled'} /></div>
         <div class="field"><label>فاصله به‌روزرسانی اشتراک (ساعت)</label><input class="input" name="sub_update_interval_hours" type="number" min="1" value="${settings.sub_update_interval_hours}" ${isOwner ? '' : 'disabled'} /></div>
-        ${isOwner ? '<button class="btn primary">ذخیره تنظیمات</button>' : '<span class="muted">فقط مالک پنل می‌تواند تغییر دهد</span>'}
+        ${isOwner ? '<button class="btn primary small">ذخیره تنظیمات</button>' : '<span class="muted" style="font-size:12px">فقط مالک پنل می‌تواند تغییر دهد</span>'}
       </form></div>
-    <div class="card"><h3 style="margin-top:0">تغییر رمز عبور</h3>
+    <div class="panel"><h3 class="panel-title"><span class="bar"></span>تغییر رمز عبور</h3>
       <form id="password-form">
-        <div class="field"><label>رمز فعلی</label><input class="input" name="old_password" type="password" required /></div>
-        <div class="field"><label>رمز جدید</label><input class="input" name="new_password" type="password" minlength="6" required /></div>
-        <button class="btn">تغییر رمز</button></form></div></div>
+        <div class="field"><label>رمز فعلی</label><input class="input" name="old_password" type="password" autocomplete="current-password" required /></div>
+        <div class="field"><label>رمز جدید</label><input class="input" name="new_password" type="password" autocomplete="new-password" minlength="6" required /></div>
+        <button class="btn ghost small">تغییر رمز</button></form></div></div>
     <div class="section-head"><h3>کلیدهای API</h3>
-      <button class="btn" onclick="A.newKey()">+ کلید جدید</button></div>
-    <div class="table-wrap">${keys.length ? `<table><thead><tr><th>نام</th><th>پیشوند</th><th>دسترسی</th><th>آخرین استفاده</th><th></th></tr></thead><tbody>${keyRows}</tbody></table>` : '<div class="empty">کلیدی ساخته نشده است</div>'}</div>`);
+      <button class="btn ghost small" onclick="A.newKey()">+ کلید جدید</button></div>
+    <div class="table-wrap">${keys.length ? `<div class="table-scroll"><table><thead><tr><th>نام</th><th>پیشوند</th><th>دسترسی</th><th>آخرین استفاده</th><th></th></tr></thead><tbody>${keyRows}</tbody></table></div>`
+      : emptyState('کلید API ساخته نشده است', '<div class="code">api_keys = 0</div>')}</div>`);
   const sf = $('#settings-form');
   if (sf && isOwner) sf.onsubmit = async (e) => {
     e.preventDefault();
@@ -423,7 +525,7 @@ A.newUser = () => {
     const body = parseUserForm(fd);
     body.username = fd.get('username');
     await api('/api/users', { method: 'POST', body });
-    toast('کاربر ساخته شد'); await VIEWS.users();
+    toast('کاربر ساخته شد'); await go('users');
   });
 };
 A.editUser = (id) => {
@@ -433,16 +535,16 @@ A.editUser = (id) => {
     const body = parseUserForm(fd);
     delete body.username;
     await api(`/api/users/${id}`, { method: 'PATCH', body });
-    toast('ذخیره شد'); await VIEWS.users();
+    toast('ذخیره شد'); await go('users');
   });
 };
 A.delUser = async (id) => {
   if (!confirm('این کاربر حذف شود؟')) return;
-  try { await api(`/api/users/${id}`, { method: 'DELETE' }); toast('حذف شد'); await VIEWS.users(); }
+  try { await api(`/api/users/${id}`, { method: 'DELETE' }); toast('حذف شد'); await go('users'); }
   catch (err) { toast(err.message, true); }
 };
 A.resetTraffic = async (id) => {
-  try { await api(`/api/users/${id}/reset-traffic`, { method: 'POST' }); toast('مصرف صفر شد'); await VIEWS.users(); }
+  try { await api(`/api/users/${id}/reset-traffic`, { method: 'POST' }); toast('مصرف صفر شد'); await go('users'); }
   catch (err) { toast(err.message, true); }
 };
 A.subLink = (id) => {
@@ -450,24 +552,19 @@ A.subLink = (id) => {
   if (!u) return;
   const base = window.location.origin;
   const path = u.subscription_path;
+  const row = (label, url) => `<div class="field"><label>${label}</label>
+    <div class="copy-row"><div class="code">${esc(url)}</div>
+    <button type="button" class="btn ghost small" onclick="A.copy(${JSON.stringify(url)})">کپی</button></div></div>`;
   openModal('لینک اشتراک ' + u.username, `
-    <div class="field"><label>لینک اصلی (تشخیص خودکار فرمت)</label>
-      <div class="code">${esc(base + path)}</div>
-      <button type="button" class="btn small" onclick="A.copy('${esc(base + path)}')">کپی</button></div>
-    <div class="field"><label>Clash / Mihomo</label>
-      <div class="code">${esc(base + path + '/clash')}</div>
-      <button type="button" class="btn small" onclick="A.copy('${esc(base + path + '/clash')}')">کپی</button></div>
-    <div class="field"><label>Sing-box</label>
-      <div class="code">${esc(base + path + '/sing-box')}</div>
-      <button type="button" class="btn small" onclick="A.copy('${esc(base + path + '/sing-box')}')">کپی</button></div>
-    <div class="field"><label>Xray JSON</label>
-      <div class="code">${esc(base + path + '/xray')}</div>
-      <button type="button" class="btn small" onclick="A.copy('${esc(base + path + '/xray')}')">کپی</button></div>
-    ${u.status !== 'active' ? `<p class="muted">وضعیت کاربر «${STATUS_FA[u.status] || u.status}» است؛ اشتراک تا فعال شدن، خالی برمی‌گردد.</p>` : ''}`,
+    ${row('لینک اصلی (تشخیص خودکار فرمت)', base + path)}
+    ${row('Clash / Mihomo', base + path + '/clash')}
+    ${row('Sing-box', base + path + '/sing-box')}
+    ${row('Xray JSON', base + path + '/xray')}
+    ${u.status !== 'active' ? `<div class="hint-box">وضعیت کاربر «${STATUS_FA[u.status] || u.status}» است؛ اشتراک تا فعال شدن، خالی برمی‌گردد.</div>` : ''}`,
     async () => {});
   setTimeout(() => {
-    const btn = document.querySelector('#modal-form button[type=submit]');
-    if (btn) btn.textContent = 'بستن';
+    const btn = document.querySelector('#modal-form button[type=submit]'); if (btn) btn.textContent = 'بستن';
+    const c = document.querySelector('#modal-cancel'); if (c) c.style.display = 'none';
   }, 0);
 };
 A.copy = (text) => copyText(text);
@@ -483,12 +580,12 @@ A.editGroup = (id) => {
     const body = { name: fd.get('name'), description: fd.get('description') || null, is_disabled: !!fd.get('is_disabled'), inbound_ids: fd.getAll('inbound_ids').map(Number) };
     if (g) await api(`/api/groups/${g.id}`, { method: 'PATCH', body });
     else await api('/api/groups', { method: 'POST', body });
-    toast('ذخیره شد'); await VIEWS.groups();
+    toast('ذخیره شد'); await go('groups');
   });
 };
 A.delGroup = async (id) => {
   if (!confirm('این گروه حذف شود؟')) return;
-  try { await api(`/api/groups/${id}`, { method: 'DELETE' }); toast('حذف شد'); await VIEWS.groups(); } catch (err) { toast(err.message, true); }
+  try { await api(`/api/groups/${id}`, { method: 'DELETE' }); toast('حذف شد'); await go('groups'); } catch (err) { toast(err.message, true); }
 };
 
 A.editInbound = (id) => {
@@ -522,12 +619,12 @@ A.editInbound = (id) => {
     };
     if (i) await api(`/api/inbounds/${i.id}`, { method: 'PATCH', body });
     else await api('/api/inbounds', { method: 'POST', body });
-    toast('ذخیره شد'); await VIEWS.inbounds();
+    toast('ذخیره شد'); await go('inbounds');
   });
 };
 A.delInbound = async (id) => {
   if (!confirm('این اینباند حذف شود؟')) return;
-  try { await api(`/api/inbounds/${id}`, { method: 'DELETE' }); toast('حذف شد'); await VIEWS.inbounds(); } catch (err) { toast(err.message, true); }
+  try { await api(`/api/inbounds/${id}`, { method: 'DELETE' }); toast('حذف شد'); await go('inbounds'); } catch (err) { toast(err.message, true); }
 };
 
 A.editHost = (id) => {
@@ -559,12 +656,12 @@ A.editHost = (id) => {
     };
     if (h) await api(`/api/hosts/${h.id}`, { method: 'PATCH', body });
     else await api('/api/hosts', { method: 'POST', body: { ...body, inbound_id: Number(fd.get('inbound_id')) } });
-    toast('ذخیره شد'); await VIEWS.hosts();
+    toast('ذخیره شد'); await go('hosts');
   });
 };
 A.delHost = async (id) => {
   if (!confirm('این هاست حذف شود؟')) return;
-  try { await api(`/api/hosts/${id}`, { method: 'DELETE' }); toast('حذف شد'); await VIEWS.hosts(); } catch (err) { toast(err.message, true); }
+  try { await api(`/api/hosts/${id}`, { method: 'DELETE' }); toast('حذف شد'); await go('hosts'); } catch (err) { toast(err.message, true); }
 };
 
 A.newNode = () => {
@@ -575,7 +672,7 @@ A.newNode = () => {
       <div class="field"><label>پورت (اختیاری)</label><input class="input" name="port" type="number" min="1" max="65535" /></div></div>`,
     async (fd) => {
       const res = await api('/api/nodes', { method: 'POST', body: { name: fd.get('name'), address: fd.get('address'), port: fd.get('port') ? Number(fd.get('port')) : null } });
-      await VIEWS.nodes();
+      await go('nodes');
       A.nodeHelp(res.id);
     });
 };
@@ -585,26 +682,32 @@ A.nodeHelp = (id) => {
   const base = window.location.origin;
   const cmd = `ARAL_PANEL_URL=${base} \\\nARAL_NODE_NAME=${n.name} \\\nARAL_NODE_ID=${n.id} \\\nARAL_NODE_SECRET=${n.secret} \\\npython -m aral.agent`;
   openModal('راه‌اندازی نود ' + n.name, `
-    <p class="muted">این مقادیر را روی سرور نود به عنوان متغیر محیطی تنظیم کنید. عامل نود (agent) کانفیگ را از پنل می‌گیرد و مصرف را گزارش می‌دهد.</p>
-    <div class="field"><label>secret (فقط یک بار بهتر است کپی شود)</label><div class="code">${esc(n.secret)}</div></div>
-    <div class="field"><label>دستور اجرا</label><div class="code">${esc(cmd)}</div>
-      <button type="button" class="btn small" onclick="A.copy(${JSON.stringify(cmd)})">کپی</button></div>`,
+    <div class="hint-box" style="margin-bottom:14px">این مقادیر را روی سرور نود به عنوان متغیر محیطی تنظیم کنید. عامل نود (agent) کانفیگ را از پنل می‌گیرد و مصرف را گزارش می‌دهد.</div>
+    <div class="field"><label>secret (فقط یک بار بهتر است کپی شود)</label>
+      <div class="copy-row"><div class="code">${esc(n.secret)}</div>
+      <button type="button" class="btn ghost small" onclick="A.copy(${JSON.stringify(n.secret)})">کپی</button></div></div>
+    <div class="field"><label>دستور اجرا</label>
+      <div class="copy-row"><div class="code">${esc(cmd)}</div>
+      <button type="button" class="btn ghost small" onclick="A.copy(${JSON.stringify(cmd)})">کپی</button></div></div>`,
     async () => {});
-  setTimeout(() => { const btn = document.querySelector('#modal-form button[type=submit]'); if (btn) btn.textContent = 'بستن'; }, 0);
+  setTimeout(() => {
+    const btn = document.querySelector('#modal-form button[type=submit]'); if (btn) btn.textContent = 'بستن';
+    const c = document.querySelector('#modal-cancel'); if (c) c.style.display = 'none';
+  }, 0);
 };
 A.toggleNode = async (id, status) => {
-  try { await api(`/api/nodes/${id}`, { method: 'PATCH', body: { status } }); toast('ذخیره شد'); await VIEWS.nodes(); } catch (err) { toast(err.message, true); }
+  try { await api(`/api/nodes/${id}`, { method: 'PATCH', body: { status } }); toast('ذخیره شد'); await go('nodes'); } catch (err) { toast(err.message, true); }
 };
 A.delNode = async (id) => {
   if (!confirm('این نود حذف شود؟')) return;
-  try { await api(`/api/nodes/${id}`, { method: 'DELETE' }); toast('حذف شد'); await VIEWS.nodes(); } catch (err) { toast(err.message, true); }
+  try { await api(`/api/nodes/${id}`, { method: 'DELETE' }); toast('حذف شد'); await go('nodes'); } catch (err) { toast(err.message, true); }
 };
 
 function adminForm(a) {
   return `
     <div class="row-2">
       <div class="field"><label>نام کاربری</label><input class="input" name="username" value="${esc(a ? a.username : '')}" ${a ? 'disabled' : 'required'} /></div>
-      <div class="field"><label>${a ? 'رمز جدید (خالی = بدون تغییر)' : 'رمز عبور'}</label><input class="input" name="password" type="password" ${a ? '' : 'minlength="6" required'} /></div></div>
+      <div class="field"><label>${a ? 'رمز جدید (خالی = بدون تغییر)' : 'رمز عبور'}</label><input class="input" name="password" type="password" autocomplete="new-password" ${a ? '' : 'minlength="6" required'} /></div></div>
     <div class="row-2">
       <div class="field"><label>نقش</label>${selectHtml('role', [['owner', 'مالک'], ['admin', 'مدیر'], ['reseller', 'نماینده']], a ? a.role : 'admin')}</div>
       <div class="field"><label>وضعیت</label>${selectHtml('status', [['active', 'فعال'], ['disabled', 'غیرفعال']], a ? a.status : 'active')}</div></div>
@@ -629,37 +732,46 @@ A.editAdmin = (id) => {
     if (fd.get('password')) body.password = fd.get('password');
     if (a) await api(`/api/admins/${a.id}`, { method: 'PATCH', body });
     else { body.username = fd.get('username'); await api('/api/admins', { method: 'POST', body }); }
-    toast('ذخیره شد'); await VIEWS.team();
+    toast('ذخیره شد'); await go('team');
   });
 };
 A.delAdmin = async (id) => {
   if (!confirm('این مدیر حذف شود؟')) return;
-  try { await api(`/api/admins/${id}`, { method: 'DELETE' }); toast('حذف شد'); await VIEWS.team(); } catch (err) { toast(err.message, true); }
+  try { await api(`/api/admins/${id}`, { method: 'DELETE' }); toast('حذف شد'); await go('team'); } catch (err) { toast(err.message, true); }
 };
 
 A.newKey = () => {
   openModal('کلید API جدید', `
     <div class="field"><label>نام</label><input class="input" name="name" value="key" required /></div>
     <div class="field"><label>دسترسی‌ها</label>
-      <label class="check"><input type="checkbox" name="scope" value="*" checked /> کامل (*)</label>
-      <label class="check"><input type="checkbox" name="scope" value="read" /> فقط خواندن</label>
-      <label class="check"><input type="checkbox" name="scope" value="write" /> نوشتن</label></div>`,
+      <div class="checks">
+        <label class="check"><input type="checkbox" name="scope" value="*" checked /> کامل (*)</label>
+        <label class="check"><input type="checkbox" name="scope" value="read" /> فقط خواندن</label>
+        <label class="check"><input type="checkbox" name="scope" value="write" /> نوشتن</label>
+      </div></div>`,
     async (fd) => {
       const scopes = fd.getAll('scope');
       const res = await api('/api/api-keys', { method: 'POST', body: { name: fd.get('name'), scopes: scopes.length ? scopes : ['*'] } });
-      await VIEWS.settings();
-      openModal('کلید ساخته شد', `<p class="muted">این کلید فقط همین یک بار نمایش داده می‌شود.</p>
-        <div class="code">${esc(res.api_key)}</div>
-        <button type="button" class="btn small" onclick="A.copy(${JSON.stringify(res.api_key)})">کپی</button>`, async () => {});
-      setTimeout(() => { const btn = document.querySelector('#modal-form button[type=submit]'); if (btn) btn.textContent = 'بستن'; }, 0);
+      await go('settings');
+      openModal('کلید ساخته شد', `<div class="hint-box" style="margin-bottom:14px">این کلید فقط همین یک بار نمایش داده می‌شود.</div>
+        <div class="copy-row"><div class="code">${esc(res.api_key)}</div>
+        <button type="button" class="btn ghost small" onclick="A.copy(${JSON.stringify(res.api_key)})">کپی</button></div>`, async () => {});
+      setTimeout(() => {
+        const btn = document.querySelector('#modal-form button[type=submit]'); if (btn) btn.textContent = 'بستن';
+        const c = document.querySelector('#modal-cancel'); if (c) c.style.display = 'none';
+      }, 0);
     });
 };
 A.delKey = async (id) => {
   if (!confirm('این کلید حذف شود؟')) return;
-  try { await api(`/api/api-keys/${id}`, { method: 'DELETE' }); toast('حذف شد'); await VIEWS.settings(); } catch (err) { toast(err.message, true); }
+  try { await api(`/api/api-keys/${id}`, { method: 'DELETE' }); toast('حذف شد'); await go('settings'); } catch (err) { toast(err.message, true); }
 };
 
 /* ---------------- boot ---------------- */
+function hidePreloader() {
+  const pre = $('#preloader');
+  if (pre) { pre.classList.add('off'); setTimeout(() => pre.remove(), 500); }
+}
 async function boot() {
   try {
     if (!state.token) return renderLogin();
@@ -672,9 +784,15 @@ async function boot() {
 (async function start() {
   try {
     const st = await api('/api/setup/status');
-    if (!st.initialized) return renderSetup();
+    if (!st.initialized) { renderSetup(); hidePreloader(); return; }
+    if (!state.token) { renderLogin(); hidePreloader(); return; }
     await boot();
   } catch (err) {
-    $('#app').innerHTML = `<div class="auth-wrap"><div class="auth-card"><h3>خطا در اتصال به سرور</h3><p class="muted">${esc(err.message)}</p></div></div>`;
+    $('#app').innerHTML = `<div class="auth-wrap"><div class="auth-shell"><div class="auth-card glass">
+      <h2 class="auth-title">خطا در اتصال به سرور</h2><p class="auth-sub">${esc(err.message)}</p>
+      <div class="hint-box">اتصال پنل به سرور برقرار نشد. چند لحظه بعد دوباره تلاش کنید.</div></div></div></div>`;
+    startHealthLoop();
+  } finally {
+    hidePreloader();
   }
 })();
