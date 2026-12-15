@@ -50,8 +50,12 @@ async def audit(session: AsyncSession, admin_id: int | None, action: str, target
 
 
 async def ensure_defaults(session: AsyncSession) -> None:
+    from aral.core.autoboot import detect_env_domain
+
+    detected = detect_env_domain()
     defaults = {
-        "server_address": app_settings.default_server_address,
+        "server_address": detected or app_settings.default_server_address,
+        "server_address_source": "auto",
         "sub_title": app_settings.default_sub_title,
         "support_url": app_settings.default_support_url,
         "sub_update_interval_hours": app_settings.default_update_interval_hours,
@@ -63,7 +67,11 @@ async def ensure_defaults(session: AsyncSession) -> None:
 
 @router.get("/setup/status")
 async def setup_status(session: AsyncSession = Depends(get_session)):
-    return {"initialized": await is_initialized(session)}
+    initialized = await is_initialized(session)
+    hint = ""
+    if initialized:
+        hint = str(await get_setting(session, "login_hint", "") or "")
+    return {"initialized": initialized, "login_hint": hint}
 
 
 @router.post("/setup")
@@ -121,6 +129,8 @@ async def change_password(
     admin.password_hash = hash_password(body.new_password)
     admin.token_version += 1
     session.add(admin)
+    if admin.role == "owner":
+        await set_setting(session, "login_hint", "")
     await session.commit()
     return {"ok": True, "access_token": create_access_token(admin.id, admin.token_version)}
 
@@ -182,6 +192,8 @@ async def update_admin(
     if "password" in fields and body.password:
         admin.password_hash = hash_password(body.password)
         admin.token_version += 1
+        if admin.role == "owner":
+            await set_setting(session, "login_hint", "")
     if "role" in fields and body.role:
         if body.role not in VALID_ROLES:
             raise HTTPException(status_code=400, detail="Invalid role")
@@ -321,6 +333,9 @@ async def write_settings(
         value = getattr(body, name)
         if value is not None:
             await set_setting(session, name, value)
+    if body.server_address is not None and body.server_address.strip():
+        # the owner picked an address by hand; stop overwriting it with the learned domain
+        await set_setting(session, "server_address_source", "manual")
     await audit(session, actor.id, "settings.update")
     await session.commit()
     return await read_settings(session)

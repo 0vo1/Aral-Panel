@@ -3,7 +3,7 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     ARAL_DATA_DIR=/data \
-    PORT=8000
+    PORT=8080
 
 WORKDIR /app
 
@@ -21,7 +21,7 @@ COPY . .
 RUN chmod +x start.sh healthcheck.sh
 
 USER aral
-EXPOSE 8000
+EXPOSE 8080 8000
 
 # Note: no docker VOLUME here. Railway rejects it; mount a Railway Volume at /data instead.
 # For plain Docker, use: docker run -v aral_data:/data ...

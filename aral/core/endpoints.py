@@ -72,6 +72,15 @@ def _transport_values(inbound: Inbound, host: Host | None) -> dict[str, str | No
     }
 
 
+def _resolve_auto(value: str | None, default_address: str) -> str | None:
+    """Replace the @auto placeholder with the currently learned server address."""
+    if value is None or value == "":
+        return None
+    if value == "@auto":
+        return default_address
+    return value
+
+
 def build_endpoints(user: User, inbounds: list[Inbound], server_address: str | None = None) -> list[Endpoint]:
     default_address = server_address or settings.default_server_address
     creds = user.credentials or {}
@@ -89,6 +98,8 @@ def build_endpoints(user: User, inbounds: list[Inbound], server_address: str | N
         )
         for host in rows:
             details = _transport_values(inbound, host)
+            details["sni"] = _resolve_auto(details.get("sni"), default_address)
+            details["host"] = _resolve_auto(details.get("host"), default_address)
             settings_blob = inbound.settings or {}
             method = str(settings_blob.get("method") or "aes-256-gcm").lower()
             flow = None
@@ -100,7 +111,8 @@ def build_endpoints(user: User, inbounds: list[Inbound], server_address: str | N
             endpoints.append(
                 Endpoint(
                     remark=(host.remark if host else None) or inbound.remark or inbound.tag,
-                    address=(host.address if host else None) or base_address,
+                    address=_resolve_auto(host.address, default_address) if host else base_address,
+                    
                     port=(host.port if host else None) or inbound.port,
                     protocol=inbound.protocol,
                     network=_network(inbound),

@@ -162,7 +162,10 @@ function renderSetup() {
   };
 }
 function renderLogin() {
-  authScreen('ورود به پنل', 'برای مدیریت کاربران و اشتراک‌ها وارد شوید.', `<form id="login-form" class="auth-form">
+  const hint = state.loginHint
+    ? `<div class="hint-box">ورود خودکار انجام نشد. نام کاربری و رمز پیش‌فرض: <b dir="ltr">${esc(state.loginHint)}</b> — بعد از ورود، از تنظیمات رمز را عوض کنید.</div>`
+    : '';
+  authScreen('ورود به پنل', 'برای مدیریت کاربران و اشتراک‌ها وارد شوید.', `${hint}<form id="login-form" class="auth-form">
     <div class="field"><label>نام کاربری</label><input class="input" name="username" autocomplete="username" required /></div>
     <div class="field"><label>رمز عبور</label><input class="input" name="password" type="password" autocomplete="current-password" required /></div>
     <button class="btn primary">ورود ←</button></form>`);
@@ -508,6 +511,7 @@ VIEWS.settings = async () => {
     try {
       const res = await api('/api/auth/password', { method: 'POST', body: { old_password: fd.get('old_password'), new_password: fd.get('new_password') } });
       state.token = res.access_token; localStorage.setItem('aral_token', state.token);
+      state.loginHint = '';
       e.target.reset(); toast('رمز تغییر کرد');
     } catch (err) { toast(err.message, true); }
   };
@@ -773,20 +777,32 @@ function hidePreloader() {
   if (pre) { pre.classList.add('off'); setTimeout(() => pre.remove(), 500); }
 }
 async function boot() {
-  try {
-    if (!state.token) return renderLogin();
-    state.admin = await api('/api/auth/me');
-    await go('overview');
-  } catch (err) {
-    if (state.token) toast(err.message, true);
-  }
+  if (!state.token) throw new Error('no token');
+  state.admin = await api('/api/auth/me');
+  await go('overview');
 }
 (async function start() {
   try {
     const st = await api('/api/setup/status');
     if (!st.initialized) { renderSetup(); hidePreloader(); return; }
-    if (!state.token) { renderLogin(); hidePreloader(); return; }
-    await boot();
+    state.loginHint = st.login_hint || '';
+    if (state.token) {
+      try { await boot(); hidePreloader(); return; }
+      catch { clearSession(); }
+    }
+    if (state.loginHint) {
+      // first visit after auto-setup: sign in with the default owner account right away
+      const [username, ...rest] = state.loginHint.split(' / ');
+      try {
+        const res = await api('/api/auth/login', { method: 'POST', body: { username, password: rest.join(' / ') } });
+        state.token = res.access_token;
+        localStorage.setItem('aral_token', state.token);
+        await boot();
+        hidePreloader();
+        return;
+      } catch { /* show the manual login form below */ }
+    }
+    renderLogin(); hidePreloader();
   } catch (err) {
     $('#app').innerHTML = `<div class="auth-wrap"><div class="auth-shell"><div class="auth-card glass">
       <h2 class="auth-title">خطا در اتصال به سرور</h2><p class="auth-sub">${esc(err.message)}</p>

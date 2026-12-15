@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -u
-URL="http://127.0.0.1:${PORT:-8000}/health"
+URL="http://127.0.0.1:${PORT:-8080}/health"
 if command -v curl >/dev/null 2>&1; then
     curl -fsS --max-time 4 "$URL" >/dev/null
 else

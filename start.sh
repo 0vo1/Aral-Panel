@@ -4,7 +4,7 @@ set -u
 
 cd "$(dirname "$0")"
 export ARAL_DATA_DIR="${ARAL_DATA_DIR:-/data}"
-export PORT="${PORT:-8000}"
+export PORT="${PORT:-8080}"
 export HOST="${HOST:-0.0.0.0}"
 mkdir -p "$ARAL_DATA_DIR"
 PYTHON_BIN="${PYTHON_BIN:-$(command -v python || command -v python3)}"
@@ -27,14 +27,9 @@ shutdown() {
 }
 trap shutdown TERM INT
 
-proxy_args=()
-if [ "${TRUSTED_PROXY_HEADERS:-false}" = "true" ]; then
-    proxy_args+=(--proxy-headers "--forwarded-allow-ips=*")
-fi
-
 while true; do
     echo "[aral] $(date -u '+%Y-%m-%dT%H:%M:%SZ') starting web process on ${HOST}:${PORT}"
-    "$PYTHON_BIN" -m uvicorn aral.main:app --host "$HOST" --port "$PORT" --no-server-header "${proxy_args[@]}" &
+    "$PYTHON_BIN" -m aral.main &
     child=$!
     wait "$child"
     code=$?

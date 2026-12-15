@@ -32,6 +32,7 @@ class Settings:
         self.default_sub_title: str = os.getenv("ARAL_SUB_TITLE", "ARAL Subscription")
         self.default_support_url: str = os.getenv("ARAL_SUPPORT_URL", "")
         self.default_update_interval_hours: int = int(os.getenv("ARAL_SUB_UPDATE_INTERVAL_HOURS", "12"))
+        self.auto_setup: bool = _env_bool("ARAL_AUTO_SETUP", True)
 
         self.database_url: str = self._resolve_database_url()
         self.secret_key: str = self._resolve_secret()
