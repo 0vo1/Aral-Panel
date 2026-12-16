@@ -1,11 +1,6 @@
 #!/usr/bin/env bash
+# ARAL health check: nginx edge must answer and the panel API must be up.
 set -u
-URL="http://127.0.0.1:${PORT:-8080}/health"
-if command -v curl >/dev/null 2>&1; then
-    curl -fsS --max-time 4 "$URL" >/dev/null
-else
-    "${PYTHON_BIN:-$(command -v python || command -v python3)}" - "$URL" <<'PY'
-import sys, urllib.request
-urllib.request.urlopen(sys.argv[1], timeout=4).read()
-PY
-fi
+curl -fsS -o /dev/null --max-time 4 http://127.0.0.1:8080/healthz || exit 1
+curl -fsS -o /dev/null --max-time 4 http://127.0.0.1:8000/health || exit 1
+exit 0

@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# ARAL entrypoint: nginx edge (8080) + panel (127.0.0.1:8000), each kept alive by a small supervisor.
+set -uo pipefail
+ulimit -n 65535 2>/dev/null || ulimit -n 16384 2>/dev/null || true
+
+DATA="${ARAL_DATA_DIR:-/data}"
+RUN=/run/aral
+mkdir -p "$DATA" "$RUN"
+rm -f "$RUN"/*.pid "$RUN/fatal"
+
+# Railway may inject its own PORT and health-check that port:
+# nginx answers on 8080 and on that PORT too; the panel itself always runs on 127.0.0.1:8000.
+RPORT="${PORT:-8080}"; case "$RPORT" in ''|*[!0-9]*) RPORT=8080;; esac
+if [ "$RPORT" -eq 8000 ] || [ "$RPORT" -lt 1 ] || [ "$RPORT" -gt 65535 ]; then RPORT=8080; fi
+export ARAL_DATA_DIR="$DATA"
+export ARAL_RPORT="$RPORT"
+
+echo "[aral] starting | domain: ${PUBLIC_DOMAIN:-${RAILWAY_PUBLIC_DOMAIN:-${RENDER_EXTERNAL_HOSTNAME:-${KOYEB_PUBLIC_DOMAIN:-not set yet}}}}"
+
+EXTRA=""
+[ "$RPORT" != "8080" ] && EXTRA="listen ${RPORT}; listen [::]:${RPORT} ipv6only=on;"
+sed -e "s/__PORT__/8080/g" -e "s/#__EXTRA_LISTEN__/${EXTRA}/" /app/nginx.conf.template > /etc/nginx/nginx.conf
+# Drop IPv6 listeners when the container has no IPv6
+[ -s /proc/net/if_inet6 ] || sed -i 's/listen \[::\]:[0-9]* [^;]*;//g' /etc/nginx/nginx.conf
+nginx -t 2>&1 || { sed -i 's/listen \[::\]:[0-9]* [^;]*;//g' /etc/nginx/nginx.conf; nginx -t 2>&1 || exit 1; }
+
+supervise() {
+    local name="$1"; shift
+    while [ ! -f "$RUN/fatal" ]; do
+        "$@" &
+        echo $! > "$RUN/$name.pid"
+        wait $!
+        echo "[aral] $name stopped, starting again in 3s"
+        sleep 3
+    done
+}
+
+run_nginx() { exec nginx -g 'daemon off;' 2>&1; }
+run_panel() { HOST=127.0.0.1 PORT=8000 ARAL_LISTEN_EXTRA_PORTS="" exec python -m aral.main 2>&1; }
+
+# nginx first: Railway's health check answers within seconds
+supervise nginx run_nginx &
+supervise panel run_panel &
+
+# Last line of defence: full service restart only when nothing answers for ~3 minutes
+sleep 60; fails=0
+while true; do
+    if [ -f "$RUN/fatal" ]; then echo "[aral] full restart requested"; break; fi
+    if /app/healthcheck.sh; then fails=0; else fails=$((fails+1)); fi
+    if [ "$fails" -ge 6 ]; then echo "[aral] watchdog: service not answering, restarting"; break; fi
+    sleep 30
+done
+touch "$RUN/fatal"
+for f in "$RUN"/*.pid; do kill "$(cat "$f")" 2>/dev/null; done
+exit 1

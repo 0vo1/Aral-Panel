@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import socket
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -85,6 +86,10 @@ def create_app() -> FastAPI:
     async def health():
         return {"status": "ok", "version": __version__, "xray": xray_process.running}
 
+    @app.get("/healthz")
+    async def healthz():
+        return {"status": "ok"}
+
     if WEB_DIR.exists():
         app.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="web")
 
@@ -116,12 +121,14 @@ async def _serve() -> None:
     )
     server = uvicorn.Server(config)
 
-    # Railway may inject PORT, or ask for 8080/8000. Listen on all common choices
-    # so the domain works no matter which target port was set.
+    # Optional extra ports, comma separated (e.g. ARAL_LISTEN_EXTRA_PORTS=8080,8000)
     wanted = [settings.port]
-    for extra in (8080, 8000):
-        if extra not in wanted:
-            wanted.append(extra)
+    for raw in (os.getenv("ARAL_LISTEN_EXTRA_PORTS") or "").split(","):
+        raw = raw.strip()
+        if raw.isdigit():
+            port = int(raw)
+            if 0 < port < 65536 and port not in wanted:
+                wanted.append(port)
     sockets: list[socket.socket] = []
     for port in wanted:
         try:

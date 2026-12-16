@@ -1,0 +1,43 @@
+user www-data;
+worker_processes auto;
+worker_rlimit_nofile 65535;
+pid /run/nginx.pid;
+events { worker_connections 16384; multi_accept on; }
+http {
+  access_log off;
+  error_log /dev/stdout warn;
+  sendfile on; tcp_nopush on; tcp_nodelay on; keepalive_timeout 75s; keepalive_requests 10000;
+  server_tokens off; reset_timedout_connection on; types_hash_max_size 2048;
+  client_max_body_size 0;
+  map $http_upgrade $conn_upgrade { default upgrade; '' ''; }
+
+  upstream panel { server 127.0.0.1:8000; keepalive 32; }
+  gzip on; gzip_comp_level 5; gzip_min_length 1024; gzip_proxied any;
+  gzip_types text/css application/javascript application/json image/svg+xml text/plain;
+
+  server {
+    listen __PORT__ default_server;
+    listen [::]:__PORT__ default_server ipv6only=on;
+    #__EXTRA_LISTEN__
+
+    # Railway health check: answers at once, even while the panel is still booting
+    location = /healthz { return 200 "ok"; }
+
+    # Panel, API and subscriptions
+    location / {
+      proxy_pass http://panel;
+      proxy_http_version 1.1;
+      proxy_set_header Host $host;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      proxy_set_header X-Forwarded-Proto https;
+      proxy_set_header X-Forwarded-Host $host;
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection $conn_upgrade;
+      proxy_buffering off;
+      proxy_request_buffering off;
+      proxy_read_timeout 300s;
+      proxy_send_timeout 300s;
+    }
+  }
+}
