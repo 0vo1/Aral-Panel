@@ -123,6 +123,7 @@ def host_dict(host: Host) -> dict[str, Any]:
         "security": host.security,
         "alpn": host.alpn,
         "fingerprint": host.fingerprint,
+        "location": host.location,
         "is_disabled": host.is_disabled,
         "priority": host.priority,
         "created_at": iso(host.created_at),

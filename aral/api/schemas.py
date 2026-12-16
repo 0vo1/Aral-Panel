@@ -135,6 +135,7 @@ class HostCreate(BaseModel):
     security: str | None = None
     alpn: str | None = None
     fingerprint: str | None = None
+    location: str | None = None
     is_disabled: bool = False
     priority: int = 0
 
@@ -149,8 +150,23 @@ class HostUpdate(BaseModel):
     security: str | None = None
     alpn: str | None = None
     fingerprint: str | None = None
+    location: str | None = None
     is_disabled: bool | None = None
     priority: int | None = None
+
+
+class LocationItem(BaseModel):
+    code: str
+    name: str
+    flag: str | None = None
+    address: str | None = None
+    sni: str | None = None
+    enabled: bool = True
+
+
+class LocationsUpdate(BaseModel):
+    multi_location: bool | None = None
+    locations: list[LocationItem] | None = None
 
 
 class NodeCreate(BaseModel):

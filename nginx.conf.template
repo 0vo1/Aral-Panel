@@ -11,7 +11,7 @@ http {
   client_max_body_size 0;
   map $http_upgrade $conn_upgrade { default upgrade; '' ''; }
 
-  upstream panel { server 127.0.0.1:8000; keepalive 32; }
+  upstream panel { server 127.0.0.1:18000; keepalive 32; }
   gzip on; gzip_comp_level 5; gzip_min_length 1024; gzip_proxied any;
   gzip_types text/css application/javascript application/json image/svg+xml text/plain;
 
@@ -29,9 +29,9 @@ http {
   }
 
   server {
-    listen __PORT__ default_server;
-    listen [::]:__PORT__ default_server ipv6only=on;
-    #__EXTRA_LISTEN__
+    # Public proxy ports (443, 2053, 2058, 2083, 8443, 8080, 8000 ...).
+    # Written by entrypoint.sh so every port reaches the same routes below.
+    include /etc/nginx/listen.inc;
 
     # Railway health check: answers at once, even while the panel is still booting
     location = /healthz { return 200 "ok"; }

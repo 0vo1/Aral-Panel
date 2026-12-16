@@ -150,6 +150,8 @@ class Host(Base):
     security: Mapped[str | None] = mapped_column(String(16), nullable=True)
     alpn: Mapped[str | None] = mapped_column(String(64), nullable=True)
     fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    location: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    auto_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
     is_disabled: Mapped[bool] = mapped_column(Boolean, default=False)
     priority: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -265,9 +267,24 @@ async def get_session():
         yield session
 
 
+def _add_missing_columns(sync_conn) -> None:
+    """Tiny in-place migration for databases created by older versions."""
+    from sqlalchemy import inspect as sa_inspect
+    from sqlalchemy import text
+
+    inspector = sa_inspect(sync_conn)
+    if "aral_hosts" not in inspector.get_table_names():
+        return
+    columns = {col["name"] for col in inspector.get_columns("aral_hosts")}
+    for name, ddl in (("location", "VARCHAR(32)"), ("auto_key", "VARCHAR(64)")):
+        if name not in columns:
+            sync_conn.execute(text(f"ALTER TABLE aral_hosts ADD COLUMN {name} {ddl}"))
+
+
 async def init_db() -> None:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_add_missing_columns)
 
 
 async def get_setting(session: AsyncSession, key: str, default: Any = None) -> Any:

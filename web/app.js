@@ -212,9 +212,10 @@ const NAV = [
   ['groups', 'گروه‌ها', '▦', '03', ['owner', 'admin', 'reseller']],
   ['inbounds', 'اینباندها', '⇄', '04', ['owner', 'admin', 'reseller']],
   ['hosts', 'هاست‌ها', '⌂', '05', ['owner', 'admin', 'reseller']],
-  ['nodes', 'نودها', '⬡', '06', ['owner', 'admin', 'reseller']],
-  ['team', 'مدیران', '♟', '07', ['owner', 'admin']],
-  ['settings', 'تنظیمات', '⚙', '08', ['owner', 'admin', 'reseller']],
+  ['locations', 'لوکیشن‌ها', '◎', '06', ['owner', 'admin', 'reseller']],
+  ['nodes', 'نودها', '⬡', '07', ['owner', 'admin', 'reseller']],
+  ['team', 'مدیران', '♟', '08', ['owner', 'admin']],
+  ['settings', 'تنظیمات', '⚙', '09', ['owner', 'admin', 'reseller']],
 ];
 function renderShell() {
   const admin = state.admin;
@@ -433,26 +434,57 @@ VIEWS.inbounds = async () => {
 };
 
 VIEWS.hosts = async () => {
-  const [hosts, inbounds] = await Promise.all([api('/api/hosts'), api('/api/inbounds')]);
-  state.data.hosts = hosts; state.data.inbounds = inbounds;
+  const [hosts, inbounds, locs] = await Promise.all([api('/api/hosts'), api('/api/inbounds'), api('/api/locations')]);
+  state.data.hosts = hosts; state.data.inbounds = inbounds; state.data.locations = locs.locations || [];
   setPage('هاست‌ها', '05', `<span class="chip">${hosts.length} هاست</span>
     <button class="btn primary small" onclick="A.editHost(null)">+ هاست جدید</button>`);
   const rows = hosts.map((h) => `<tr>
     <td><b>${esc(h.remark)}</b></td><td><span class="chip">${esc(h.inbound_tag || h.inbound_id)}</span></td>
+    <td class="usage">${esc(h.location || '—')}</td>
     <td class="usage">${esc(h.address)}:${h.port || '—'}</td>
     <td class="usage">${esc(h.sni || '—')}</td><td class="usage">${esc(h.path || '—')}</td><td class="usage">${esc(h.security || '—')}</td>
     <td><span class="chip ${h.is_disabled ? 'bad' : 'ok'}">${h.is_disabled ? 'غیرفعال' : 'فعال'}</span></td>
     <td><div class="row-actions"><button class="btn ghost small" onclick="A.editHost(${h.id})">ویرایش</button>
       <button class="btn danger small" onclick="A.delHost(${h.id})">حذف</button></div></td></tr>`).join('');
   setView(`<div class="table-wrap">${hosts.length ? `<div class="table-scroll"><table><thead><tr>
-    <th>نام</th><th>اینباند</th><th>آدرس</th><th>SNI</th><th>مسیر</th><th>امنیت</th><th>وضعیت</th><th>عملیات</th></tr></thead>
+    <th>نام</th><th>اینباند</th><th>لوکیشن</th><th>آدرس</th><th>SNI</th><th>مسیر</th><th>امنیت</th><th>وضعیت</th><th>عملیات</th></tr></thead>
     <tbody>${rows}</tbody></table></div>` : emptyState('هاستی ثبت نشده است؛ بدون هاست، آدرس پیش‌فرض پنل استفاده می‌شود.', '<div class="code">hosts = 0</div>')}</div>`);
+};
+
+VIEWS.locations = async () => {
+  const data = await api('/api/locations');
+  state.data.locationsData = data;
+  state.data.locations = data.locations || [];
+  setPage('لوکیشن‌ها', '06', `<span class="chip">${data.locations.length} لوکیشن</span>
+    <button class="btn primary small" onclick="A.editLocation(null)">+ لوکیشن جدید</button>`);
+  const rows = data.locations.map((loc, idx) => `<tr>
+    <td><b>${esc((loc.flag || '') + ' ' + loc.name)}</b> <span class="muted">(${esc(loc.code)})</span></td>
+    <td class="usage">${esc(loc.address || 'دامنه پنل')}</td>
+    <td>${loc.enabled ? '<span class="chip ok">فعال</span>' : '<span class="chip bad">غیرفعال</span>'}</td>
+    <td class="usage">${loc.enabled ? data.per_location : 0}</td>
+    <td><div class="row-actions"><button class="btn ghost small" onclick="A.editLocation(${idx})">ویرایش</button>
+      <button class="btn danger small" onclick="A.delLocation(${idx})">حذف</button></div></td></tr>`).join('');
+  setView(`<div class="panel"><h3 class="panel-title"><span class="bar"></span>حالت مولتی لوکیشن</h3>
+      <p class="muted" style="font-size:12px;line-height:1.9">برای هر لوکیشن فعال، ${data.per_location} کانفیگ ساخته می‌شود: پورت‌های ${esc(data.ports.join(' / '))} × دو حالت TLS و بدون TLS × ۵ مدل پیش‌فرض. کانفیگ‌های قبلی روی پورت 443 هم دست‌نخورده می‌مانند. اگر برای لوکیشن آدرس اختصاصی وارد نکنید، از دامنه همین پنل استفاده می‌شود.</p>
+      <label class="check" style="margin-top:10px"><input type="checkbox" id="multi-location-toggle" ${data.multi_location ? 'checked' : ''}/> حالت مولتی لوکیشن فعال باشد</label>
+      <div class="muted" style="font-size:12px;margin-top:8px">مجموع کانفیگ‌های پیش‌فرض با تنظیمات فعلی: ${data.total_configs}</div></div>
+    <div class="section-head"><h3>کشورها / لوکیشن‌ها</h3></div>
+    <div class="table-wrap">${data.locations.length ? `<div class="table-scroll"><table><thead><tr>
+      <th>لوکیشن</th><th>آدرس</th><th>وضعیت</th><th>تعداد کانفیگ</th><th>عملیات</th></tr></thead><tbody>${rows}</tbody></table></div>`
+      : emptyState('لوکیشنی ثبت نشده است', '<div class="code">locations = 0</div>')}</div>`);
+  const tgl = $('#multi-location-toggle');
+  if (tgl) tgl.onchange = async () => {
+    try {
+      await api('/api/locations', { method: 'PUT', body: { multi_location: tgl.checked } });
+      toast('ذخیره شد'); await go('locations');
+    } catch (err) { toast(err.message, true); }
+  };
 };
 
 VIEWS.nodes = async () => {
   const nodes = await api('/api/nodes');
   state.data.nodes = nodes;
-  setPage('نودها', '06', `<span class="chip">${nodes.length} نود</span>
+  setPage('نودها', '07', `<span class="chip">${nodes.length} نود</span>
     <button class="btn primary small" onclick="A.newNode()">+ نود جدید</button>`);
   const rows = nodes.map((n) => `<tr>
     <td><b>${esc(n.name)}</b></td>
@@ -473,7 +505,7 @@ VIEWS.team = async () => {
   const admins = await api('/api/admins');
   state.data.admins = admins;
   const isOwner = state.admin.role === 'owner';
-  setPage('مدیران', '07', `<span class="chip">${admins.length} مدیر</span>
+  setPage('مدیران', '08', `<span class="chip">${admins.length} مدیر</span>
     ${isOwner ? '<button class="btn primary small" onclick="A.editAdmin(null)">+ مدیر جدید</button>' : ''}`);
   const rows = admins.map((a) => `<tr>
     <td><b>${esc(a.username)}</b></td>
@@ -491,7 +523,7 @@ VIEWS.settings = async () => {
   const [settings, keys] = await Promise.all([api('/api/settings'), api('/api/api-keys')]);
   const isOwner = state.admin.role === 'owner';
   state.data.settings = settings;
-  setPage('تنظیمات', '08', '<span class="chip">SYSTEM CONFIG</span>');
+  setPage('تنظیمات', '09', '<span class="chip">SYSTEM CONFIG</span>');
   const keyRows = keys.map((k) => `<tr>
     <td><b>${esc(k.name)}</b></td>
     <td class="usage">aral_${esc(k.prefix)}_…</td>
@@ -672,7 +704,9 @@ A.editHost = (id) => {
     <div class="row-2">
       <div class="field"><label>امنیت (خالی = امنیت اینباند)</label>${selectHtml('security', SECURITIES, h ? h.security || '' : '', true)}</div>
       <div class="field"><label>Fingerprint</label><input class="input" name="fingerprint" value="${esc(h ? h.fingerprint || '' : '')}" dir="ltr" placeholder="chrome" /></div></div>
-    <div class="field"><label>ALPN</label><input class="input" name="alpn" value="${esc(h ? h.alpn || '' : '')}" dir="ltr" placeholder="h2,http/1.1" /></div>
+    <div class="row-2">
+      <div class="field"><label>ALPN</label><input class="input" name="alpn" value="${esc(h ? h.alpn || '' : '')}" dir="ltr" placeholder="h2,http/1.1" /></div>
+      <div class="field"><label>لوکیشن (کد کشور، خالی = بدون لوکیشن)</label><input class="input" name="location" value="${esc(h ? h.location || '' : '')}" dir="ltr" placeholder="de" /></div></div>
     <label class="check"><input type="checkbox" name="is_disabled" ${h && h.is_disabled ? 'checked' : ''}/> غیرفعال باشد</label>`, async (fd) => {
     const body = {
       remark: fd.get('remark'), address: fd.get('address'),
@@ -680,6 +714,7 @@ A.editHost = (id) => {
       sni: fd.get('sni') || null, host_header: fd.get('host_header') || null,
       path: fd.get('path') || null, security: fd.get('security') || null,
       alpn: fd.get('alpn') || null, fingerprint: fd.get('fingerprint') || null,
+      location: fd.get('location') ? String(fd.get('location')).trim().toLowerCase() : null,
       is_disabled: !!fd.get('is_disabled'),
     };
     if (h) await api(`/api/hosts/${h.id}`, { method: 'PATCH', body });
@@ -690,6 +725,63 @@ A.editHost = (id) => {
 A.delHost = async (id) => {
   if (!confirm('این هاست حذف شود؟')) return;
   try { await api(`/api/hosts/${id}`, { method: 'DELETE' }); toast('حذف شد'); await go('hosts'); } catch (err) { toast(err.message, true); }
+};
+
+A.editLocation = (idx) => {
+  const data = state.data.locationsData || { locations: [], catalog: [] };
+  const loc = idx == null ? null : (data.locations || [])[idx];
+  const catalog = data.catalog || [];
+  openModal(loc ? 'ویرایش لوکیشن' : 'لوکیشن جدید', `
+    <div class="field"><label>انتخاب سریع کشور</label>
+      <select class="input" id="loc-catalog"><option value="">— انتخاب دستی —</option>
+      ${catalog.map((c) => `<option value="${esc(c.code)}">${esc((c.flag || '') + ' ' + c.name + ' (' + c.code + ')')}</option>`).join('')}</select></div>
+    <div class="row-2">
+      <div class="field"><label>کد (انگلیسی، مثل de)</label><input class="input" name="code" value="${esc(loc ? loc.code : '')}" dir="ltr" required /></div>
+      <div class="field"><label>پرچم (ایموجی)</label><input class="input" name="flag" value="${esc(loc ? loc.flag || '' : '')}" /></div></div>
+    <div class="field"><label>نام نمایشی</label><input class="input" name="name" value="${esc(loc ? loc.name : '')}" required /></div>
+    <div class="field"><label>آدرس اختصاصی این لوکیشن (خالی = دامنه همین پنل)</label><input class="input" name="address" value="${esc(loc ? loc.address || '' : '')}" dir="ltr" placeholder="مثلاً de.example.com" /></div>
+    <div class="field"><label>SNI اختصاصی (خالی = مثل آدرس)</label><input class="input" name="sni" value="${esc(loc ? loc.sni || '' : '')}" dir="ltr" /></div>
+    <label class="check"><input type="checkbox" name="enabled" ${!loc || loc.enabled ? 'checked' : ''}/> فعال باشد</label>
+    <div class="hint-box" style="margin-top:10px">با ذخیره، کانفیگ‌های این لوکیشن خودکار ساخته یا به‌روز می‌شوند.</div>`, async (fd) => {
+    const item = {
+      code: String(fd.get('code') || '').trim().toLowerCase(),
+      name: String(fd.get('name') || '').trim(),
+      flag: String(fd.get('flag') || '').trim(),
+      address: String(fd.get('address') || '').trim(),
+      sni: String(fd.get('sni') || '').trim(),
+      enabled: !!fd.get('enabled'),
+    };
+    if (!/^[a-z0-9][a-z0-9_-]{1,15}$/.test(item.code)) throw new Error('کد لوکیشن باید انگلیسی و ۲ تا ۱۶ کاراکتر باشد');
+    const list = (data.locations || []).slice();
+    if (idx == null) {
+      if (list.some((x) => x.code === item.code)) throw new Error('این کد لوکیشن قبلاً ثبت شده است');
+      list.push(item);
+    } else list[idx] = item;
+    await api('/api/locations', { method: 'PUT', body: { locations: list } });
+    toast('ذخیره شد؛ کانفیگ‌ها ساخته شدند'); await go('locations');
+  });
+  setTimeout(() => {
+    const sel = $('#loc-catalog');
+    if (!sel) return;
+    sel.onchange = () => {
+      const c = catalog.find((x) => x.code === sel.value);
+      if (!c) return;
+      const f = $('#modal-form');
+      if (f && f.elements) {
+        f.elements.code.value = c.code; f.elements.name.value = c.name; f.elements.flag.value = c.flag || '';
+      }
+    };
+  }, 0);
+};
+A.delLocation = (idx) => {
+  const data = state.data.locationsData || { locations: [] };
+  const loc = (data.locations || [])[idx];
+  if (!loc) return;
+  if (!confirm('لوکیشن «' + loc.name + '» و کانفیگ‌های آن حذف شوند؟')) return;
+  const list = data.locations.filter((_, i) => i !== idx);
+  api('/api/locations', { method: 'PUT', body: { locations: list } })
+    .then(async () => { toast('حذف شد'); await go('locations'); })
+    .catch((err) => toast(err.message, true));
 };
 
 A.newNode = () => {

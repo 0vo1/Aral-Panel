@@ -13,10 +13,12 @@ from aral.api.schemas import (
     HostUpdate,
     InboundCreate,
     InboundUpdate,
+    LocationsUpdate,
     NodeCreate,
     NodeUpdate,
 )
 from aral.api.serialize import group_dict, host_dict, inbound_dict, node_dict
+from aral.core.locations import locations_state, normalize_locations, sync_location_hosts
 from aral.core.xray import refresh_local_config
 from aral.core.xray_process import xray_process
 from aral.db import (
@@ -28,6 +30,7 @@ from aral.db import (
     aral_group_inbounds,
     aral_user_groups,
     get_session,
+    set_setting,
 )
 
 router = APIRouter(prefix="/api")
@@ -307,6 +310,9 @@ async def update_host(
     host = await session.get(Host, host_id)
     if host is None:
         raise HTTPException(status_code=404, detail="Host not found")
+    if "location" in body.model_fields_set and body.location != host.location:
+        # a hand-edited host no longer belongs to the managed location set
+        host.auto_key = None
     for name in body.model_fields_set:
         setattr(host, name, getattr(body, name))
     session.add(host)
@@ -332,6 +338,36 @@ async def delete_host(
     await session.commit()
     await _apply_core_change(session)
     return {"ok": True}
+
+
+# ---------------------------- locations -------------------------------
+
+
+@router.get("/locations")
+async def get_locations(
+    _: Admin = Depends(get_current_admin),
+    session: AsyncSession = Depends(get_session),
+):
+    return await locations_state(session)
+
+
+@router.put("/locations")
+async def save_locations(
+    body: LocationsUpdate,
+    actor: Admin = Depends(require_staff),
+    session: AsyncSession = Depends(get_session),
+):
+    if body.multi_location is not None:
+        await set_setting(session, "multi_location", bool(body.multi_location))
+    if body.locations is not None:
+        cleaned = normalize_locations([item.model_dump() for item in body.locations])
+        await set_setting(session, "locations", cleaned)
+    await sync_location_hosts(session)
+    await session.commit()
+    await audit(session, actor.id, "locations.update")
+    await session.commit()
+    await _apply_core_change(session)
+    return await locations_state(session)
 
 
 # ---------------------------- nodes -----------------------------------

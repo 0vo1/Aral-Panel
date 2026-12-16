@@ -262,6 +262,14 @@ async def _seed_content(session: AsyncSession, owner: Admin) -> None:
             )
             created.append(f"{spec['tag']}-host")
 
+    # Extra public ports (TLS + no TLS) and the multi-location sets.  Existing
+    # hosts and settings are kept; only missing managed hosts are added.
+    from aral.core.locations import sync_location_hosts
+
+    synced = await sync_location_hosts(session)
+    if synced.get("created") or synced.get("deleted"):
+        created.append(f"hosts+{synced['created']}-{synced['deleted']}")
+
     first_username = (os.getenv("ARAL_FIRST_USER") or "aral_user1").strip() or "aral_user1"
     user = (await session.execute(select(User).order_by(User.id).limit(1))).scalar_one_or_none()
     if user is None:

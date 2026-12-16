@@ -1,4 +1,4 @@
-# ARAL Panel: FastAPI panel + Xray core behind nginx in one Railway service (port 8080)
+# ARAL Panel: FastAPI panel + Xray core behind nginx in one Railway service
 FROM python:3.12-slim
 
 ARG TARGETARCH=amd64
@@ -42,7 +42,7 @@ RUN sed -i 's/\r$//' entrypoint.sh healthcheck.sh start.sh nginx.conf.template w
     && chmod +x entrypoint.sh healthcheck.sh start.sh \
     && cp ws.inc /etc/nginx/ws.inc
 
-EXPOSE 8080
+EXPOSE 443 2053 2058 2083 8443 8080 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 CMD ["/app/healthcheck.sh"]
 
 ENTRYPOINT ["/app/entrypoint.sh"]
