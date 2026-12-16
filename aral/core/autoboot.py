@@ -2,7 +2,9 @@
 
 On the first boot the panel creates:
   - an owner account (admin / admin by default, or env ARAL_OWNER_USERNAME / ARAL_OWNER_PASSWORD)
-  - a default group, VLESS+WS inbound and edge host that follow the detected domain
+  - a default group with five ready-made configs (VLESS WS x2, Trojan WS, VMess WS,
+    VLESS HTTPUpgrade), each with its own local port and secret path
+  - an edge host for every config that follows the detected domain on port 443 (TLS)
   - one demo user so a subscription link works immediately
 
 The public domain is taken from the platform env vars when present, and is
@@ -15,13 +17,23 @@ import logging
 import os
 import re
 import secrets
+import uuid
 
 from sqlalchemy import insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from aral.config import settings
 from aral.core.status import new_credentials
-from aral.db import Admin, Group, Host, Inbound, User, aral_group_inbounds, get_setting, set_setting
+from aral.db import (
+    Admin,
+    Group,
+    Host,
+    Inbound,
+    User,
+    aral_group_inbounds,
+    get_setting,
+    set_setting,
+)
 from aral.security import hash_password
 
 logger = logging.getLogger("aral.autoboot")
@@ -34,6 +46,56 @@ _SKIP_HOSTS = {
     "localhost",
     "127.0.0.1",
 }
+
+# Ready-made default configs.  All of them sit behind the public TLS edge on 443;
+# the local ports are only used between nginx and the Xray core.
+DEFAULT_INBOUNDS: tuple[dict[str, str | int], ...] = (
+    {
+        "tag": "aral-vless-ws",
+        "protocol": "vless",
+        "port": 10001,
+        "network": "ws",
+        "prefix": "/ws/",
+        "remark": "⚡ ARAL VLESS WS",
+        "fingerprint": "chrome",
+    },
+    {
+        "tag": "aral-vless-ws-2",
+        "protocol": "vless",
+        "port": 10002,
+        "network": "ws",
+        "prefix": "/stream/",
+        "remark": "🚀 ARAL VLESS WS 2",
+        "fingerprint": "firefox",
+    },
+    {
+        "tag": "aral-trojan-ws",
+        "protocol": "trojan",
+        "port": 10003,
+        "network": "ws",
+        "prefix": "/live/",
+        "remark": "🔥 ARAL Trojan WS",
+        "fingerprint": "safari",
+    },
+    {
+        "tag": "aral-vmess-ws",
+        "protocol": "vmess",
+        "port": 10004,
+        "network": "ws",
+        "prefix": "/gw/",
+        "remark": "💎 ARAL VMess WS",
+        "fingerprint": "edge",
+    },
+    {
+        "tag": "aral-vless-hu",
+        "protocol": "vless",
+        "port": 10005,
+        "network": "httpupgrade",
+        "prefix": "/cdn/",
+        "remark": "🌙 ARAL VLESS HTTPUpgrade",
+        "fingerprint": "ios",
+    },
+)
 
 
 def valid_public_host(raw: str | None) -> str:
@@ -98,58 +160,107 @@ async def learn_domain(session: AsyncSession, raw_host: str | None) -> bool:
     return True
 
 
+def _inbound_path(inbound: Inbound) -> str:
+    stream = inbound.stream_settings or {}
+    network = str(stream.get("network") or inbound.network or "").lower()
+    if network == "ws":
+        return str((stream.get("wsSettings") or {}).get("path") or "/")
+    if network == "httpupgrade":
+        return str((stream.get("httpupgradeSettings") or {}).get("path") or "/")
+    if network == "xhttp":
+        return str((stream.get("xhttpSettings") or {}).get("path") or "/")
+    return str((stream.get("wsSettings") or {}).get("path") or "/")
+
+
+def _build_default_inbound(spec: dict[str, str | int], port: int) -> Inbound:
+    network = str(spec["network"])
+    path = f"{spec['prefix']}{uuid.uuid4()}"
+    stream: dict = {
+        "network": network,
+        "security": "none",
+        "sockopt": {"tcpNoDelay": True},
+    }
+    if network == "ws":
+        stream["wsSettings"] = {"path": path, "heartbeatPeriod": 30}
+    elif network == "httpupgrade":
+        stream["httpupgradeSettings"] = {"path": path}
+    blob: dict = {}
+    if spec["protocol"] == "vless":
+        blob["decryption"] = "none"
+    return Inbound(
+        tag=str(spec["tag"]),
+        protocol=str(spec["protocol"]),
+        listen="127.0.0.1",
+        port=port,
+        network=network,
+        security="none",
+        remark=str(spec["remark"]),
+        settings=blob,
+        stream_settings=stream,
+        sniffing={"enabled": True, "destOverride": ["http", "tls", "quic"], "routeOnly": True},
+    )
+
+
 async def _seed_content(session: AsyncSession, owner: Admin) -> None:
-    group = (await session.execute(select(Group).order_by(Group.id).limit(1))).scalar_one_or_none()
     created: list[str] = []
+
+    group = (await session.execute(select(Group).order_by(Group.id).limit(1))).scalar_one_or_none()
     if group is None:
         group = Group(name="Aral Default", description="گروه پیش‌فرض که خودکار ساخته شد")
         session.add(group)
         await session.flush()
         created.append("group")
 
-    inbound = (await session.execute(select(Inbound).order_by(Inbound.id).limit(1))).scalar_one_or_none()
-    if inbound is None:
-        path = f"/aral-{secrets.token_hex(4)}"
-        inbound = Inbound(
-            tag="aral-vless-ws",
-            protocol="vless",
-            listen="0.0.0.0",
-            port=int(os.getenv("ARAL_LOCAL_PROXY_PORT", "10001")),
-            network="ws",
-            security="tls",
-            remark="Aral VLESS WS",
-            settings={"decryption": "none"},
-            # Local core listens as plain WS; the edge host below adds TLS for the links.
-            stream_settings={"network": "ws", "security": "none", "wsSettings": {"path": path}},
-            sniffing={"enabled": True, "destOverride": ["http", "tls", "quic"]},
+    group_inbound_ids = set(
+        (
+            await session.execute(
+                select(aral_group_inbounds.c.inbound_id).where(
+                    aral_group_inbounds.c.group_id == group.id
+                )
+            )
         )
-        session.add(inbound)
-        await session.flush()
-        await session.execute(
-            insert(aral_group_inbounds).values(group_id=group.id, inbound_id=inbound.id)
-        )
-        created.append("inbound")
+        .scalars()
+        .all()
+    )
+    existing = {
+        inbound.tag: inbound
+        for inbound in (await session.execute(select(Inbound))).scalars().unique().all()
+    }
 
-    host = (
-        await session.execute(select(Host).where(Host.inbound_id == inbound.id).order_by(Host.id).limit(1))
-    ).scalar_one_or_none()
-    if host is None:
-        ws_path = ((inbound.stream_settings or {}).get("wsSettings") or {}).get("path") or "/aral"
-        host = Host(
-            inbound_id=inbound.id,
-            remark="Aral Edge",
-            address=AUTO_ADDRESS,
-            port=443,
-            sni=AUTO_ADDRESS,
-            host_header=AUTO_ADDRESS,
-            path=ws_path,
-            security="tls",
-            alpn="http/1.1",
-            fingerprint="chrome",
-            priority=0,
-        )
-        session.add(host)
-        created.append("host")
+    base_port = int(os.getenv("ARAL_LOCAL_PROXY_PORT", "10001"))
+    for index, spec in enumerate(DEFAULT_INBOUNDS):
+        inbound = existing.get(str(spec["tag"]))
+        if inbound is None:
+            inbound = _build_default_inbound(spec, base_port + index)
+            session.add(inbound)
+            await session.flush()
+            created.append(str(spec["tag"]))
+        if inbound.id not in group_inbound_ids:
+            await session.execute(
+                insert(aral_group_inbounds).values(group_id=group.id, inbound_id=inbound.id)
+            )
+            group_inbound_ids.add(inbound.id)
+
+        has_host = (
+            await session.execute(select(Host.id).where(Host.inbound_id == inbound.id).limit(1))
+        ).first()
+        if has_host is None:
+            session.add(
+                Host(
+                    inbound_id=inbound.id,
+                    remark=str(spec["remark"]),
+                    address=AUTO_ADDRESS,
+                    port=443,
+                    sni=AUTO_ADDRESS,
+                    host_header=AUTO_ADDRESS,
+                    path=_inbound_path(inbound),
+                    security="tls",
+                    alpn="http/1.1",
+                    fingerprint=str(spec["fingerprint"]),
+                    priority=0,
+                )
+            )
+            created.append(f"{spec['tag']}-host")
 
     first_username = (os.getenv("ARAL_FIRST_USER") or "aral_user1").strip() or "aral_user1"
     user = (await session.execute(select(User).order_by(User.id).limit(1))).scalar_one_or_none()
@@ -182,7 +293,7 @@ async def auto_bootstrap(session: AsyncSession) -> None:
     if not settings.auto_setup:
         return
 
-    result = await session.execute(select(Admin).limit(1))
+    result = await session.execute(select(Admin).order_by(Admin.id).limit(1))
     owner = result.scalar_one_or_none()
     if owner is None:
         username = (os.getenv("ARAL_OWNER_USERNAME") or "admin").strip() or "admin"
@@ -209,12 +320,20 @@ async def auto_bootstrap(session: AsyncSession) -> None:
     if env_domain and source != "manual":
         await set_setting(session, "server_address", env_domain)
 
-    done = await get_setting(session, "bootstrapped")
-    if not done:
-        owner_row = (await session.execute(select(Admin).order_by(Admin.id).limit(1))).scalar_one_or_none()
-        if owner_row is not None:
-            await _seed_content(session, owner_row)
-        await set_setting(session, "bootstrapped", True)
+    # Always reconcile the default group / configs / hosts.  Missing pieces are
+    # added on upgrades too (for example the extra default protocols), existing
+    # ones are never touched.
+    owner_row = (await session.execute(select(Admin).order_by(Admin.id).limit(1))).scalar_one_or_none()
+    if owner_row is not None:
+        await _seed_content(session, owner_row)
+    await set_setting(session, "bootstrapped", True)
 
 
-__all__ = ["AUTO_ADDRESS", "auto_bootstrap", "detect_env_domain", "learn_domain", "valid_public_host"]
+__all__ = [
+    "AUTO_ADDRESS",
+    "DEFAULT_INBOUNDS",
+    "auto_bootstrap",
+    "detect_env_domain",
+    "learn_domain",
+    "valid_public_host",
+]

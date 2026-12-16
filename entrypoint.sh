@@ -19,7 +19,9 @@ echo "[aral] starting | domain: ${PUBLIC_DOMAIN:-${RAILWAY_PUBLIC_DOMAIN:-${REND
 
 EXTRA=""
 [ "$RPORT" != "8080" ] && EXTRA="listen ${RPORT}; listen [::]:${RPORT} ipv6only=on;"
-sed -e "s/__PORT__/8080/g" -e "s/#__EXTRA_LISTEN__/${EXTRA}/" /app/nginx.conf.template > /etc/nginx/nginx.conf
+# the include file must exist before nginx starts; the panel fills it and reloads nginx
+touch "$DATA/inbounds.inc"
+sed -e "s/__PORT__/8080/g" -e "s/#__EXTRA_LISTEN__/${EXTRA}/" -e "s#__INBOUNDS_INC__#${DATA}/inbounds.inc#" /app/nginx.conf.template > /etc/nginx/nginx.conf
 # Drop IPv6 listeners when the container has no IPv6
 [ -s /proc/net/if_inet6 ] || sed -i 's/listen \[::\]:[0-9]* [^;]*;//g' /etc/nginx/nginx.conf
 nginx -t 2>&1 || { sed -i 's/listen \[::\]:[0-9]* [^;]*;//g' /etc/nginx/nginx.conf; nginx -t 2>&1 || exit 1; }
@@ -36,7 +38,12 @@ supervise() {
 }
 
 run_nginx() { exec nginx -g 'daemon off;' 2>&1; }
-run_panel() { HOST=127.0.0.1 PORT=8000 ARAL_LISTEN_EXTRA_PORTS="" exec python -m aral.main 2>&1; }
+run_panel() {
+    # a crashed panel may leave its Xray child behind; free the local ports first
+    pkill -f "xray run -c" 2>/dev/null || true
+    sleep 0.2
+    HOST=127.0.0.1 PORT=8000 ARAL_LISTEN_EXTRA_PORTS="" exec python -m aral.main 2>&1
+}
 
 # nginx first: Railway's health check answers within seconds
 supervise nginx run_nginx &

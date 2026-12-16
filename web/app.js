@@ -15,7 +15,7 @@ const STATUS_CLASS = {
   active: 'ok', connected: 'ok', disabled: 'bad', limited: 'warn', expired: 'bad', on_hold: 'warn', error: 'bad', connecting: 'warn',
 };
 const PROTOCOLS = ['vless', 'vmess', 'trojan', 'shadowsocks'];
-const NETWORKS = ['tcp', 'ws', 'grpc', 'xhttp', 'h2'];
+const NETWORKS = ['tcp', 'ws', 'httpupgrade', 'grpc', 'xhttp', 'h2'];
 const SECURITIES = ['none', 'tls', 'reality'];
 const RESET_FA = { no_reset: 'بدون ریست', daily: 'روزانه', weekly: 'هفتگی', monthly: 'ماهانه' };
 const ROLE_FA = { owner: 'مالک', admin: 'مدیر', reseller: 'نماینده' };
@@ -40,8 +40,32 @@ function toast(msg, isErr = false) {
   setTimeout(() => el.remove(), 3200);
 }
 async function copyText(text) {
-  try { await navigator.clipboard.writeText(text); toast('کپی شد'); }
-  catch { toast('کپی نشد', true); }
+  text = String(text ?? '');
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      toast('کپی شد');
+      return;
+    }
+  } catch { /* fall back to the old copy command below */ }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-1000px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    ta.remove();
+    if (!ok) throw new Error('copy failed');
+    toast('کپی شد');
+  } catch {
+    toast('کپی نشد؛ متن را دستی انتخاب و کپی کنید', true);
+  }
 }
 
 async function api(path, opts = {}) {
@@ -355,7 +379,7 @@ function userForm(u, groups) {
       <div class="field"><label>سقف دستگاه (HWID)</label><input class="input" name="hwid_limit" type="number" min="0" value="${u && u.hwid_limit ? u.hwid_limit : ''}" /></div>
     </div>
     <div class="field"><label>یادداشت</label><input class="input" name="note" value="${esc(u ? u.note || '' : '')}" /></div>
-    <div class="field"><label>گروه‌ها</label>${checkList('group_ids', groups.map((g) => ({ value: g.id, label: g.name })), u ? u.group_ids : [])}</div>`;
+    <div class="field"><label>گروه‌ها</label>${checkList('group_ids', groups.map((g) => ({ value: g.id, label: g.name })), u ? u.group_ids : (groups.length ? [groups[0].id] : []))}</div>`;
 }
 function parseUserForm(fd) {
   const num = (v) => (v === null || v === '' ? null : Number(v));
@@ -558,7 +582,7 @@ A.subLink = (id) => {
   const path = u.subscription_path;
   const row = (label, url) => `<div class="field"><label>${label}</label>
     <div class="copy-row"><div class="code">${esc(url)}</div>
-    <button type="button" class="btn ghost small" onclick="A.copy(${JSON.stringify(url)})">کپی</button></div></div>`;
+    <button type="button" class="btn ghost small" data-copy="${esc(url)}" onclick="A.copy(this.dataset.copy)">کپی</button></div></div>`;
   openModal('لینک اشتراک ' + u.username, `
     ${row('لینک اصلی (تشخیص خودکار فرمت)', base + path)}
     ${row('Clash / Mihomo', base + path + '/clash')}
@@ -689,10 +713,10 @@ A.nodeHelp = (id) => {
     <div class="hint-box" style="margin-bottom:14px">این مقادیر را روی سرور نود به عنوان متغیر محیطی تنظیم کنید. عامل نود (agent) کانفیگ را از پنل می‌گیرد و مصرف را گزارش می‌دهد.</div>
     <div class="field"><label>secret (فقط یک بار بهتر است کپی شود)</label>
       <div class="copy-row"><div class="code">${esc(n.secret)}</div>
-      <button type="button" class="btn ghost small" onclick="A.copy(${JSON.stringify(n.secret)})">کپی</button></div></div>
+      <button type="button" class="btn ghost small" data-copy="${esc(n.secret)}" onclick="A.copy(this.dataset.copy)">کپی</button></div></div>
     <div class="field"><label>دستور اجرا</label>
       <div class="copy-row"><div class="code">${esc(cmd)}</div>
-      <button type="button" class="btn ghost small" onclick="A.copy(${JSON.stringify(cmd)})">کپی</button></div></div>`,
+      <button type="button" class="btn ghost small" data-copy="${esc(cmd)}" onclick="A.copy(this.dataset.copy)">کپی</button></div></div>`,
     async () => {});
   setTimeout(() => {
     const btn = document.querySelector('#modal-form button[type=submit]'); if (btn) btn.textContent = 'بستن';
@@ -759,7 +783,7 @@ A.newKey = () => {
       await go('settings');
       openModal('کلید ساخته شد', `<div class="hint-box" style="margin-bottom:14px">این کلید فقط همین یک بار نمایش داده می‌شود.</div>
         <div class="copy-row"><div class="code">${esc(res.api_key)}</div>
-        <button type="button" class="btn ghost small" onclick="A.copy(${JSON.stringify(res.api_key)})">کپی</button></div>`, async () => {});
+        <button type="button" class="btn ghost small" data-copy="${esc(res.api_key)}" onclick="A.copy(this.dataset.copy)">کپی</button></div>`, async () => {});
       setTimeout(() => {
         const btn = document.querySelector('#modal-form button[type=submit]'); if (btn) btn.textContent = 'بستن';
         const c = document.querySelector('#modal-cancel'); if (c) c.style.display = 'none';

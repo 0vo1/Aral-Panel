@@ -119,6 +119,10 @@ def _transport_link_params(ep: Endpoint) -> dict[str, str]:
         if ep.host:
             params["host"] = ep.host
         params["mode"] = "auto"
+    elif ep.network == "httpupgrade":
+        params["path"] = ep.path or "/"
+        if ep.host:
+            params["host"] = ep.host
     elif ep.network in {"tcp", "raw", "h2", "http"}:
         if ep.network in {"h2", "http"}:
             params["type"] = "http"
@@ -176,6 +180,12 @@ def build_clash_proxy(ep: Endpoint) -> dict[str, Any]:
         if ep.host:
             xhttp_opts["headers"] = {"Host": ep.host}
         proxy["xhttp-opts"] = xhttp_opts
+    elif ep.network == "httpupgrade":
+        proxy["network"] = "ws"
+        upgrade_opts: dict[str, Any] = {"path": ep.path or "/", "v2ray-http-upgrade": True}
+        if ep.host:
+            upgrade_opts["headers"] = {"Host": ep.host}
+        proxy["ws-opts"] = upgrade_opts
     elif ep.network in {"h2", "http"}:
         proxy["network"] = "h2"
         h2_opts: dict[str, Any] = {"path": ep.path or "/"}
@@ -250,6 +260,11 @@ def build_singbox_outbound(ep: Endpoint, tag: str) -> dict[str, Any]:
         if ep.host:
             transport["host"] = ep.host
         outbound["transport"] = transport
+    elif ep.network == "httpupgrade":
+        transport = {"type": "httpupgrade", "path": ep.path or "/"}
+        if ep.host:
+            transport["host"] = ep.host
+        outbound["transport"] = transport
     elif ep.network in {"h2", "http"}:
         transport = {"type": "http", "path": ep.path or "/"}
         if ep.host:
@@ -318,6 +333,11 @@ def build_xray_outbound(ep: Endpoint, tag: str) -> dict[str, Any]:
         if ep.host:
             xhttp_settings["host"] = ep.host
         stream["xhttpSettings"] = xhttp_settings
+    elif ep.network == "httpupgrade":
+        upgrade_settings: dict[str, Any] = {"path": ep.path or "/"}
+        if ep.host:
+            upgrade_settings["host"] = ep.host
+        stream["httpupgradeSettings"] = upgrade_settings
     elif ep.network in {"h2", "http"}:
         stream["network"] = "h2"
         h2_settings: dict[str, Any] = {"path": ep.path or "/"}

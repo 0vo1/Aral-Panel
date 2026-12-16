@@ -14,6 +14,17 @@ from aral.db import Group, Inbound, User, as_utc, utcnow
 API_INBOUND_TAG = "aral-api"
 API_PORT = 10085
 
+# Speed-test / "ping" endpoints used by client apps.  The core answers them
+# locally from nginx (127.0.0.1:8099) so the shown delay is only phone <-> server.
+PING_DOMAINS = [
+    "full:www.gstatic.com",
+    "full:connectivitycheck.gstatic.com",
+    "full:www.google.com",
+    "full:clients3.google.com",
+    "full:connectivitycheck.android.com",
+    "full:cp.cloudflare.com",
+]
+
 
 def _client_entry(protocol: str, inbound: Inbound, user: User) -> dict[str, Any]:
     creds = user.credentials or {}
@@ -73,8 +84,21 @@ def build_xray_config(
         if not inbound.is_disabled
     ]
     outbounds: list[dict[str, Any]] = [
-        {"tag": "direct", "protocol": "freedom", "settings": {}},
+        {
+            "tag": "direct",
+            "protocol": "freedom",
+            "settings": {},
+            "streamSettings": {
+                "sockopt": {
+                    "domainStrategy": "UseIPv4",
+                    "tcpNoDelay": True,
+                    "tcpKeepAliveIdle": 30,
+                    "tcpKeepAliveInterval": 15,
+                }
+            },
+        },
         {"tag": "blocked", "protocol": "blackhole", "settings": {}},
+        {"tag": "ping", "protocol": "freedom", "settings": {"redirect": "127.0.0.1:8099"}},
     ]
     api_inbound = {
         "tag": API_INBOUND_TAG,
@@ -85,6 +109,7 @@ def build_xray_config(
     }
     return {
         "log": {"loglevel": "warning"},
+        "dns": {"servers": ["1.1.1.1", "8.8.8.8", "localhost"], "queryStrategy": "UseIPv4"},
         "api": {"tag": "api", "services": ["HandlerService", "LoggerService", "StatsService"]},
         "stats": {},
         "policy": {
@@ -95,8 +120,9 @@ def build_xray_config(
         "inbounds": inbound_configs + [api_inbound],
         "outbounds": outbounds,
         "routing": {
-            "domainStrategy": "IPIfNonMatch",
+            "domainStrategy": "AsIs",
             "rules": [
+                {"type": "field", "domain": PING_DOMAINS, "port": "80", "outboundTag": "ping"},
                 {"type": "field", "inboundTag": [API_INBOUND_TAG], "outboundTag": "api"},
                 {"type": "field", "protocol": ["bittorrent"], "outboundTag": "blocked"},
             ],
@@ -156,7 +182,16 @@ async def write_local_config(config: dict[str, Any]) -> bool:
 
 async def refresh_local_config(session: AsyncSession) -> bool:
     config = await collect_config_for_node(session, None)
-    return await write_local_config(config)
+    changed = await write_local_config(config)
+    try:
+        from aral.core.nginx_sync import sync_inbounds_include
+
+        await sync_inbounds_include(session)
+    except Exception:  # noqa: BLE001 - edge routing must never block the panel
+        import logging
+
+        logging.getLogger("aral.xray").exception("nginx include sync failed")
+    return changed
 
 
 __all__ = [

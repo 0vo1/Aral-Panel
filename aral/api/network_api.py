@@ -33,7 +33,7 @@ from aral.db import (
 router = APIRouter(prefix="/api")
 
 PROTOCOLS = {"vless", "vmess", "trojan", "shadowsocks"}
-NETWORKS = {"tcp", "raw", "ws", "grpc", "xhttp", "h2", "http"}
+NETWORKS = {"tcp", "raw", "ws", "grpc", "xhttp", "httpupgrade", "h2", "http"}
 SECURITIES = {"none", "tls", "reality"}
 
 

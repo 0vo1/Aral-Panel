@@ -112,6 +112,11 @@ async def create_user(
         if len(groups) != len(set(body.group_ids)):
             raise HTTPException(status_code=400, detail="Unknown group id")
         user.groups = list(groups)
+    else:
+        # No group picked: attach the default group so the user has working configs right away.
+        default_group = (await session.execute(select(Group).order_by(Group.id).limit(1))).scalar_one_or_none()
+        if default_group is not None:
+            user.groups = [default_group]
     session.add(user)
     await session.commit()
     await session.refresh(user)

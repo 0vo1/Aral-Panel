@@ -73,8 +73,8 @@ async def run_cycle(session) -> None:
     await session.commit()
 
     changed = await refresh_local_config(session)
-    if changed:
-        if xray_process.enabled:
+    if xray_process.enabled:
+        if changed:
             xray_process.restart()
         else:
             xray_process.ensure()

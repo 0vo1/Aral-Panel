@@ -15,6 +15,19 @@ http {
   gzip on; gzip_comp_level 5; gzip_min_length 1024; gzip_proxied any;
   gzip_types text/css application/javascript application/json image/svg+xml text/plain;
 
+  # Fast local "ping" answers for the speed-test endpoints client apps use
+  # (the Xray core redirects those domains here, port 8099).
+  server {
+    listen 127.0.0.1:8099 default_server;
+    location = /generate_204 { return 204; }
+    location / { return 301 https://$host$request_uri; }
+  }
+  server {
+    listen 127.0.0.1:8099;
+    server_name cp.cloudflare.com;
+    location / { return 204; }
+  }
+
   server {
     listen __PORT__ default_server;
     listen [::]:__PORT__ default_server ipv6only=on;
@@ -22,6 +35,10 @@ http {
 
     # Railway health check: answers at once, even while the panel is still booting
     location = /healthz { return 200 "ok"; }
+
+    # Xray config paths (WebSocket / HTTPUpgrade / XHTTP) -> local core ports.
+    # Written by the panel (aral/core/nginx_sync.py) and reloaded automatically.
+    include __INBOUNDS_INC__;
 
     # Panel, API and subscriptions
     location / {

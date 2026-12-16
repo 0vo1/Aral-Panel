@@ -45,6 +45,10 @@ def _transport_values(inbound: Inbound, host: Host | None) -> dict[str, str | No
         xhttp = stream.get("xhttpSettings") or {}
         path = path or xhttp.get("path") or "/"
         host_header = host_header or xhttp.get("host")
+    elif network == "httpupgrade":
+        hu = stream.get("httpupgradeSettings") or {}
+        path = path or hu.get("path") or "/"
+        host_header = host_header or hu.get("host")
     elif network in {"h2", "http"}:
         h2 = stream.get("httpSettings") or {}
         path = path or h2.get("path") or "/"
