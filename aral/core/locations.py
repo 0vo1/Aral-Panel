@@ -20,23 +20,25 @@ from aral.db import Host, Inbound, get_setting, set_setting
 
 # The only public port that passes Railway's HTTPS edge.
 PUBLIC_PORTS: tuple[int, ...] = (443,)
-MAX_LOCATIONS = 50
+MAX_LOCATIONS = 128
 
-DEFAULT_LOCATIONS: tuple[dict[str, Any], ...] = (
-    {"code": "us", "name": "آمریکا", "flag": "🇺🇸", "address": "", "sni": "", "enabled": True},
-    {"code": "ca", "name": "کانادا", "flag": "🇨🇦", "address": "", "sni": "", "enabled": True},
-    {"code": "gb", "name": "انگلیس", "flag": "🇬🇧", "address": "", "sni": "", "enabled": True},
-    {"code": "fr", "name": "فرانسه", "flag": "🇫🇷", "address": "", "sni": "", "enabled": True},
-    {"code": "de", "name": "آلمان", "flag": "🇩🇪", "address": "", "sni": "", "enabled": True},
-    {"code": "nl", "name": "هلند", "flag": "🇳🇱", "address": "", "sni": "", "enabled": True},
-    {"code": "se", "name": "سوئد", "flag": "🇸🇪", "address": "", "sni": "", "enabled": True},
-    {"code": "ch", "name": "سوئیس", "flag": "🇨🇭", "address": "", "sni": "", "enabled": True},
-    {"code": "fi", "name": "فنلاند", "flag": "🇫🇮", "address": "", "sni": "", "enabled": True},
-    {"code": "pl", "name": "لهستان", "flag": "🇵🇱", "address": "", "sni": "", "enabled": True},
+# Countries enabled by default (50); every one gets the full 12-config set.
+DEFAULT_COUNTRY_CODES: tuple[str, ...] = (
+    "us", "ca", "gb", "fr", "de", "nl", "se", "ch", "fi", "pl",
+    "ua", "br", "it", "au", "mx", "hu",
+    "no", "dk", "at", "es", "pt", "ie", "be", "lu", "cz", "sk", "ro", "bg",
+    "gr", "hr", "rs", "lt", "lv", "ee",
+    "tr", "il", "ae", "sa",
+    "jp", "kr", "sg", "hk", "in", "id", "my", "th", "vn",
+    "nz", "za", "ar",
 )
 
-# Defaults shipped by the previous version; replaced automatically on upgrade.
+# Default sets shipped by older versions; replaced automatically on upgrade.
 LEGACY_DEFAULT_CODES = frozenset({"de", "nl", "fi", "tr", "ae"})
+LEGACY_DEFAULT_SETS: tuple[frozenset[str], ...] = (
+    LEGACY_DEFAULT_CODES,
+    frozenset({"us", "ca", "gb", "fr", "de", "nl", "se", "ch", "fi", "pl"}),
+)
 
 COUNTRY_CATALOG: tuple[dict[str, str], ...] = (
     {"code": "us", "name": "آمریکا", "flag": "🇺🇸"},
@@ -49,26 +51,96 @@ COUNTRY_CATALOG: tuple[dict[str, str], ...] = (
     {"code": "ch", "name": "سوئیس", "flag": "🇨🇭"},
     {"code": "fi", "name": "فنلاند", "flag": "🇫🇮"},
     {"code": "pl", "name": "لهستان", "flag": "🇵🇱"},
+    {"code": "ua", "name": "اوکراین", "flag": "🇺🇦"},
+    {"code": "br", "name": "برزیل", "flag": "🇧🇷"},
+    {"code": "it", "name": "ایتالیا", "flag": "🇮🇹"},
+    {"code": "au", "name": "استرالیا", "flag": "🇦🇺"},
+    {"code": "mx", "name": "مکزیک", "flag": "🇲🇽"},
+    {"code": "hu", "name": "مجارستان", "flag": "🇭🇺"},
     {"code": "no", "name": "نروژ", "flag": "🇳🇴"},
     {"code": "dk", "name": "دانمارک", "flag": "🇩🇰"},
     {"code": "at", "name": "اتریش", "flag": "🇦🇹"},
     {"code": "es", "name": "اسپانیا", "flag": "🇪🇸"},
-    {"code": "it", "name": "ایتالیا", "flag": "🇮🇹"},
+    {"code": "pt", "name": "پرتغال", "flag": "🇵🇹"},
+    {"code": "ie", "name": "ایرلند", "flag": "🇮🇪"},
+    {"code": "be", "name": "بلژیک", "flag": "🇧🇪"},
+    {"code": "lu", "name": "لوکزامبورگ", "flag": "🇱🇺"},
     {"code": "cz", "name": "چک", "flag": "🇨🇿"},
+    {"code": "sk", "name": "اسلواکی", "flag": "🇸🇰"},
     {"code": "ro", "name": "رومانی", "flag": "🇷🇴"},
+    {"code": "bg", "name": "بلغارستان", "flag": "🇧🇬"},
+    {"code": "gr", "name": "یونان", "flag": "🇬🇷"},
+    {"code": "hr", "name": "کرواسی", "flag": "🇭🇷"},
+    {"code": "si", "name": "اسلوونی", "flag": "🇸🇮"},
+    {"code": "rs", "name": "صربستان", "flag": "🇷🇸"},
     {"code": "lt", "name": "لیتوانی", "flag": "🇱🇹"},
     {"code": "lv", "name": "لتونی", "flag": "🇱🇻"},
+    {"code": "ee", "name": "استونی", "flag": "🇪🇪"},
+    {"code": "md", "name": "مولداوی", "flag": "🇲🇩"},
+    {"code": "al", "name": "آلبانی", "flag": "🇦🇱"},
+    {"code": "mk", "name": "مقدونیه شمالی", "flag": "🇲🇰"},
+    {"code": "ba", "name": "بوسنی", "flag": "🇧🇦"},
+    {"code": "me", "name": "مونته‌نگرو", "flag": "🇲🇪"},
+    {"code": "is", "name": "ایسلند", "flag": "🇮🇸"},
+    {"code": "mt", "name": "مالت", "flag": "🇲🇹"},
+    {"code": "cy", "name": "قبرس", "flag": "🇨🇾"},
+    {"code": "tr", "name": "ترکیه", "flag": "🇹🇷"},
+    {"code": "il", "name": "اسرائیل", "flag": "🇮🇱"},
+    {"code": "ae", "name": "امارات", "flag": "🇦🇪"},
+    {"code": "sa", "name": "عربستان", "flag": "🇸🇦"},
+    {"code": "qa", "name": "قطر", "flag": "🇶🇦"},
+    {"code": "kw", "name": "کویت", "flag": "🇰🇼"},
+    {"code": "bh", "name": "بحرین", "flag": "🇧🇭"},
+    {"code": "om", "name": "عمان", "flag": "🇴🇲"},
+    {"code": "jo", "name": "اردن", "flag": "🇯🇴"},
+    {"code": "lb", "name": "لبنان", "flag": "🇱🇧"},
+    {"code": "iq", "name": "عراق", "flag": "🇮🇶"},
+    {"code": "ir", "name": "ایران", "flag": "🇮🇷"},
+    {"code": "ru", "name": "روسیه", "flag": "🇷🇺"},
+    {"code": "by", "name": "بلاروس", "flag": "🇧🇾"},
+    {"code": "kz", "name": "قزاقستان", "flag": "🇰🇿"},
+    {"code": "uz", "name": "ازبکستان", "flag": "🇺🇿"},
+    {"code": "ge", "name": "گرجستان", "flag": "🇬🇪"},
+    {"code": "am", "name": "ارمنستان", "flag": "🇦🇲"},
+    {"code": "az", "name": "آذربایجان", "flag": "🇦🇿"},
+    {"code": "in", "name": "هند", "flag": "🇮🇳"},
+    {"code": "pk", "name": "پاکستان", "flag": "🇵🇰"},
     {"code": "sg", "name": "سنگاپور", "flag": "🇸🇬"},
     {"code": "jp", "name": "ژاپن", "flag": "🇯🇵"},
     {"code": "kr", "name": "کره جنوبی", "flag": "🇰🇷"},
     {"code": "hk", "name": "هنگ‌کنگ", "flag": "🇭🇰"},
-    {"code": "in", "name": "هند", "flag": "🇮🇳"},
-    {"code": "au", "name": "استرالیا", "flag": "🇦🇺"},
-    {"code": "br", "name": "برزیل", "flag": "🇧🇷"},
-    {"code": "ir", "name": "ایران", "flag": "🇮🇷"},
-    {"code": "ru", "name": "روسیه", "flag": "🇷🇺"},
-    {"code": "tr", "name": "ترکیه", "flag": "🇹🇷"},
-    {"code": "ae", "name": "امارات", "flag": "🇦🇪"},
+    {"code": "tw", "name": "تایوان", "flag": "🇹🇼"},
+    {"code": "cn", "name": "چین", "flag": "🇨🇳"},
+    {"code": "my", "name": "مالزی", "flag": "🇲🇾"},
+    {"code": "th", "name": "تایلند", "flag": "🇹🇭"},
+    {"code": "vn", "name": "ویتنام", "flag": "🇻🇳"},
+    {"code": "id", "name": "اندونزی", "flag": "🇮🇩"},
+    {"code": "ph", "name": "فیلیپین", "flag": "🇵🇭"},
+    {"code": "nz", "name": "نیوزیلند", "flag": "🇳🇿"},
+    {"code": "za", "name": "آفریقای جنوبی", "flag": "🇿🇦"},
+    {"code": "ng", "name": "نیجریه", "flag": "🇳🇬"},
+    {"code": "ke", "name": "کنیا", "flag": "🇰🇪"},
+    {"code": "eg", "name": "مصر", "flag": "🇪🇬"},
+    {"code": "ma", "name": "مراکش", "flag": "🇲🇦"},
+    {"code": "tn", "name": "تونس", "flag": "🇹🇳"},
+    {"code": "ar", "name": "آرژانتین", "flag": "🇦🇷"},
+    {"code": "cl", "name": "شیلی", "flag": "🇨🇱"},
+    {"code": "co", "name": "کلمبیا", "flag": "🇨🇴"},
+    {"code": "pe", "name": "پرو", "flag": "🇵🇪"},
+)
+
+_CATALOG_BY_CODE: dict[str, dict[str, str]] = {item["code"]: item for item in COUNTRY_CATALOG}
+
+DEFAULT_LOCATIONS: tuple[dict[str, Any], ...] = tuple(
+    {
+        "code": code,
+        "name": _CATALOG_BY_CODE[code]["name"],
+        "flag": _CATALOG_BY_CODE[code]["flag"],
+        "address": "",
+        "sni": "",
+        "enabled": True,
+    }
+    for code in DEFAULT_COUNTRY_CODES
 )
 
 _CODE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,15}$")
@@ -120,8 +192,11 @@ def normalize_locations(raw: Any) -> list[dict[str, Any]]:
 
 
 def is_legacy_default_locations(locations: list[dict[str, Any]]) -> bool:
-    """True when the list is exactly the old default set (de/nl/fi/tr/ae)."""
-    if not locations or {loc["code"] for loc in locations} != LEGACY_DEFAULT_CODES:
+    """True when the list is exactly one of the old untouched default sets."""
+    if not locations:
+        return False
+    codes = {loc["code"] for loc in locations}
+    if codes not in LEGACY_DEFAULT_SETS:
         return False
     return all(not loc.get("address") and not loc.get("sni") for loc in locations)
 
