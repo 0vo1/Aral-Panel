@@ -42,7 +42,7 @@ RUN sed -i 's/\r$//' entrypoint.sh healthcheck.sh start.sh nginx.conf.template w
     && chmod +x entrypoint.sh healthcheck.sh start.sh \
     && cp ws.inc /etc/nginx/ws.inc
 
-EXPOSE 443 2053 2058 2083 8443 8080 8000
+EXPOSE 443 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 CMD ["/app/healthcheck.sh"]
 
 ENTRYPOINT ["/app/entrypoint.sh"]

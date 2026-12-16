@@ -1,9 +1,10 @@
-"""Public proxy ports and multi-location management.
+"""Locations and 443-only host management.
 
-Every default model (inbound) is published on all public ports, once with TLS
-and once without TLS.  When multi-location mode is on, the same set of configs
-is repeated for every enabled location (country).  A location can use the panel
-domain or its own address / SNI (for example another server or CDN domain).
+Only port 443 with TLS works through the Railway HTTPS edge, so every default
+model (inbound) gets one base host on 443/TLS.  When multi-location mode is on,
+the same set is repeated for every enabled location (country).  A location can
+use the panel domain or its own address / SNI.  Clean-IP hosts created by the
+scanner (auto_key starting with ``clean:``) are left alone here.
 """
 
 from __future__ import annotations
@@ -15,51 +16,59 @@ from urllib.parse import urlsplit
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from aral.db import Host, Inbound, get_setting
+from aral.db import Host, Inbound, get_setting, set_setting
 
-# Public ports used by clients.  nginx listens on all of them (entrypoint.sh).
-PUBLIC_PORTS: tuple[int, ...] = (443, 2053, 2058, 2083, 8443, 8080, 8000)
+# The only public port that passes Railway's HTTPS edge.
+PUBLIC_PORTS: tuple[int, ...] = (443,)
 MAX_LOCATIONS = 50
 
 DEFAULT_LOCATIONS: tuple[dict[str, Any], ...] = (
+    {"code": "us", "name": "آمریکا", "flag": "🇺🇸", "address": "", "sni": "", "enabled": True},
+    {"code": "ca", "name": "کانادا", "flag": "🇨🇦", "address": "", "sni": "", "enabled": True},
+    {"code": "gb", "name": "انگلیس", "flag": "🇬🇧", "address": "", "sni": "", "enabled": True},
+    {"code": "fr", "name": "فرانسه", "flag": "🇫🇷", "address": "", "sni": "", "enabled": True},
     {"code": "de", "name": "آلمان", "flag": "🇩🇪", "address": "", "sni": "", "enabled": True},
     {"code": "nl", "name": "هلند", "flag": "🇳🇱", "address": "", "sni": "", "enabled": True},
+    {"code": "se", "name": "سوئد", "flag": "🇸🇪", "address": "", "sni": "", "enabled": True},
+    {"code": "ch", "name": "سوئیس", "flag": "🇨🇭", "address": "", "sni": "", "enabled": True},
     {"code": "fi", "name": "فنلاند", "flag": "🇫🇮", "address": "", "sni": "", "enabled": True},
-    {"code": "tr", "name": "ترکیه", "flag": "🇹🇷", "address": "", "sni": "", "enabled": True},
-    {"code": "ae", "name": "امارات", "flag": "🇦🇪", "address": "", "sni": "", "enabled": True},
+    {"code": "pl", "name": "لهستان", "flag": "🇵🇱", "address": "", "sni": "", "enabled": True},
 )
 
+# Defaults shipped by the previous version; replaced automatically on upgrade.
+LEGACY_DEFAULT_CODES = frozenset({"de", "nl", "fi", "tr", "ae"})
+
 COUNTRY_CATALOG: tuple[dict[str, str], ...] = (
+    {"code": "us", "name": "آمریکا", "flag": "🇺🇸"},
+    {"code": "ca", "name": "کانادا", "flag": "🇨🇦"},
+    {"code": "gb", "name": "انگلیس", "flag": "🇬🇧"},
+    {"code": "fr", "name": "فرانسه", "flag": "🇫🇷"},
     {"code": "de", "name": "آلمان", "flag": "🇩🇪"},
     {"code": "nl", "name": "هلند", "flag": "🇳🇱"},
-    {"code": "fi", "name": "فنلاند", "flag": "🇫🇮"},
-    {"code": "fr", "name": "فرانسه", "flag": "🇫🇷"},
-    {"code": "gb", "name": "انگلیس", "flag": "🇬🇧"},
-    {"code": "us", "name": "آمریکا", "flag": "🇺🇸"},
-    {"code": "tr", "name": "ترکیه", "flag": "🇹🇷"},
-    {"code": "ae", "name": "امارات", "flag": "🇦🇪"},
     {"code": "se", "name": "سوئد", "flag": "🇸🇪"},
     {"code": "ch", "name": "سوئیس", "flag": "🇨🇭"},
-    {"code": "at", "name": "اتریش", "flag": "🇦🇹"},
+    {"code": "fi", "name": "فنلاند", "flag": "🇫🇮"},
     {"code": "pl", "name": "لهستان", "flag": "🇵🇱"},
-    {"code": "ro", "name": "رومانی", "flag": "🇷🇴"},
-    {"code": "ir", "name": "ایران", "flag": "🇮🇷"},
-    {"code": "ru", "name": "روسیه", "flag": "🇷🇺"},
-    {"code": "sg", "name": "سنگاپور", "flag": "🇸🇬"},
-    {"code": "jp", "name": "ژاپن", "flag": "🇯🇵"},
-    {"code": "ca", "name": "کانادا", "flag": "🇨🇦"},
+    {"code": "no", "name": "نروژ", "flag": "🇳🇴"},
+    {"code": "dk", "name": "دانمارک", "flag": "🇩🇰"},
+    {"code": "at", "name": "اتریش", "flag": "🇦🇹"},
     {"code": "es", "name": "اسپانیا", "flag": "🇪🇸"},
     {"code": "it", "name": "ایتالیا", "flag": "🇮🇹"},
     {"code": "cz", "name": "چک", "flag": "🇨🇿"},
+    {"code": "ro", "name": "رومانی", "flag": "🇷🇴"},
     {"code": "lt", "name": "لیتوانی", "flag": "🇱🇹"},
     {"code": "lv", "name": "لتونی", "flag": "🇱🇻"},
-    {"code": "hk", "name": "هنگ‌کنگ", "flag": "🇭🇰"},
+    {"code": "sg", "name": "سنگاپور", "flag": "🇸🇬"},
+    {"code": "jp", "name": "ژاپن", "flag": "🇯🇵"},
     {"code": "kr", "name": "کره جنوبی", "flag": "🇰🇷"},
+    {"code": "hk", "name": "هنگ‌کنگ", "flag": "🇭🇰"},
     {"code": "in", "name": "هند", "flag": "🇮🇳"},
     {"code": "au", "name": "استرالیا", "flag": "🇦🇺"},
     {"code": "br", "name": "برزیل", "flag": "🇧🇷"},
-    {"code": "no", "name": "نروژ", "flag": "🇳🇴"},
-    {"code": "dk", "name": "دانمارک", "flag": "🇩🇰"},
+    {"code": "ir", "name": "ایران", "flag": "🇮🇷"},
+    {"code": "ru", "name": "روسیه", "flag": "🇷🇺"},
+    {"code": "tr", "name": "ترکیه", "flag": "🇹🇷"},
+    {"code": "ae", "name": "امارات", "flag": "🇦🇪"},
 )
 
 _CODE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,15}$")
@@ -110,13 +119,26 @@ def normalize_locations(raw: Any) -> list[dict[str, Any]]:
     return result
 
 
+def is_legacy_default_locations(locations: list[dict[str, Any]]) -> bool:
+    """True when the list is exactly the old default set (de/nl/fi/tr/ae)."""
+    if not locations or {loc["code"] for loc in locations} != LEGACY_DEFAULT_CODES:
+        return False
+    return all(not loc.get("address") and not loc.get("sni") for loc in locations)
+
+
+def default_locations() -> list[dict[str, Any]]:
+    return [dict(loc) for loc in DEFAULT_LOCATIONS]
+
+
 async def load_locations_config(session: AsyncSession) -> tuple[bool, list[dict[str, Any]]]:
     """Return (multi_location, locations), falling back to the defaults."""
     raw_locations = await get_setting(session, "locations", None)
     if raw_locations is None:
-        locations = [dict(loc) for loc in DEFAULT_LOCATIONS]
+        locations = default_locations()
     else:
         locations = normalize_locations(raw_locations)
+        if is_legacy_default_locations(locations):
+            locations = default_locations()
     multi = await get_setting(session, "multi_location", None)
     if multi is None:
         multi = True
@@ -124,14 +146,19 @@ async def load_locations_config(session: AsyncSession) -> tuple[bool, list[dict[
 
 
 async def sync_location_hosts(session: AsyncSession) -> dict[str, int]:
-    """Create / update / remove the managed hosts for ports and locations.
+    """Create / update / remove the managed 443 hosts for the base set and locations.
 
     Managed hosts are identified by ``auto_key``:
-      base:<port>:<tls|none>       base configs (443 TLS reuses the old host)
-      loc:<code>:<port>:<tls|none> one full set per enabled location
-    Existing user-made hosts are never touched.
+      base:<tag>:443:tls          base configs (the original host is reused)
+      loc:<code>:<tag>:443:tls    one full set per enabled location
+    Existing user-made hosts and clean-IP hosts (``clean:...``) are never touched.
     """
     from aral.core.autoboot import AUTO_ADDRESS, DEFAULT_INBOUNDS, _inbound_path
+
+    # Upgrade path: the old default locations are replaced by the new countries.
+    raw_locations = await get_setting(session, "locations", None)
+    if raw_locations is not None and is_legacy_default_locations(normalize_locations(raw_locations)):
+        await set_setting(session, "locations", default_locations())
 
     inbounds = {
         inbound.tag: inbound
@@ -149,52 +176,45 @@ async def sync_location_hosts(session: AsyncSession) -> dict[str, int]:
     by_key: dict[str, Host] = {h.auto_key: h for h in hosts if h.auto_key}
 
     desired: dict[str, dict[str, Any]] = {}
-    for spec, inbound in specs:
-        path = _inbound_path(inbound)
-        spec_remark = str(spec["remark"])
+    for index, (spec, inbound) in enumerate(specs):
         tag = str(spec["tag"])
-        for port_index, port in enumerate(PUBLIC_PORTS):
-            for security in ("tls", "none"):
-                tls = security == "tls"
-                label = f"{port} {'TLS' if tls else 'NoTLS'}"
-                desired[f"base:{tag}:{port}:{security}"] = {
-                    "inbound_id": inbound.id,
-                    "remark": f"{spec_remark} · {label}",
-                    "address": AUTO_ADDRESS,
-                    "port": port,
-                    "sni": AUTO_ADDRESS,
-                    "host_header": AUTO_ADDRESS,
-                    "path": path,
-                    "security": security,
-                    "alpn": "http/1.1" if tls else None,
-                    "fingerprint": str(spec["fingerprint"]) if tls else None,
-                    "priority": port_index * 2 + (0 if tls else 1),
-                    "location": None,
-                    "adopt_existing": port == 443 and tls,
-                }
-        for loc_index, loc in enumerate(active_locations):
-            code = str(loc["code"])
-            title = f"{loc.get('flag') or ''} {loc['name']}".strip()
-            address = loc.get("address") or AUTO_ADDRESS
-            sni = loc.get("sni") or loc.get("address") or AUTO_ADDRESS
-            for port_index, port in enumerate(PUBLIC_PORTS):
-                for security in ("tls", "none"):
-                    tls = security == "tls"
-                    desired[f"loc:{code}:{tag}:{port}:{security}"] = {
-                        "inbound_id": inbound.id,
-                        "remark": f"{title} | {spec_remark} · {port} {'TLS' if tls else 'NoTLS'}",
-                        "address": address,
-                        "port": port,
-                        "sni": sni,
-                        "host_header": sni,
-                        "path": path,
-                        "security": security,
-                        "alpn": "http/1.1" if tls else None,
-                        "fingerprint": str(spec["fingerprint"]) if tls else None,
-                        "priority": 1000 + loc_index * 100 + port_index * 2 + (0 if tls else 1),
-                        "location": code,
-                        "adopt_existing": False,
-                    }
+        desired[f"base:{tag}:443:tls"] = {
+            "inbound_id": inbound.id,
+            "remark": str(spec["remark"]),
+            "address": AUTO_ADDRESS,
+            "port": 443,
+            "sni": AUTO_ADDRESS,
+            "host_header": AUTO_ADDRESS,
+            "path": _inbound_path(inbound),
+            "security": "tls",
+            "alpn": "http/1.1",
+            "fingerprint": str(spec["fingerprint"]),
+            "priority": index,
+            "location": None,
+            "adopt_existing": True,
+        }
+    for loc_index, loc in enumerate(active_locations):
+        code = str(loc["code"])
+        title = f"{loc.get('flag') or ''} {loc['name']}".strip()
+        address = loc.get("address") or AUTO_ADDRESS
+        sni = loc.get("sni") or loc.get("address") or AUTO_ADDRESS
+        for index, (spec, inbound) in enumerate(specs):
+            tag = str(spec["tag"])
+            desired[f"loc:{code}:{tag}:443:tls"] = {
+                "inbound_id": inbound.id,
+                "remark": f"{title} | {spec['remark']}",
+                "address": address,
+                "port": 443,
+                "sni": sni,
+                "host_header": sni,
+                "path": _inbound_path(inbound),
+                "security": "tls",
+                "alpn": "http/1.1",
+                "fingerprint": str(spec["fingerprint"]),
+                "priority": 1000 + loc_index * 100 + index,
+                "location": code,
+                "adopt_existing": False,
+            }
 
     created = updated = deleted = 0
     _HOST_FIELDS = (
@@ -267,7 +287,9 @@ async def sync_location_hosts(session: AsyncSession) -> dict[str, int]:
             updated += 1
 
     for host in hosts:
-        if host.auto_key and host.auto_key not in desired:
+        if not host.auto_key or host.auto_key.startswith("clean:"):
+            continue
+        if host.auto_key not in desired:
             await session.delete(host)
             deleted += 1
 
@@ -288,7 +310,7 @@ async def locations_state(session: AsyncSession) -> dict[str, Any]:
 
     multi, locations = await load_locations_config(session)
     enabled = [loc for loc in locations if loc.get("enabled", True)] if multi else []
-    per_location = len(DEFAULT_INBOUNDS) * len(PUBLIC_PORTS) * 2
+    per_location = len(DEFAULT_INBOUNDS)
     stored = int(
         (await session.execute(select(func.count(Host.id)).where(Host.auto_key.like("loc:%")))).scalar_one()
         or 0
@@ -308,8 +330,11 @@ async def locations_state(session: AsyncSession) -> dict[str, Any]:
 __all__ = [
     "COUNTRY_CATALOG",
     "DEFAULT_LOCATIONS",
+    "LEGACY_DEFAULT_CODES",
     "MAX_LOCATIONS",
     "PUBLIC_PORTS",
+    "default_locations",
+    "is_legacy_default_locations",
     "load_locations_config",
     "locations_state",
     "normalize_locations",

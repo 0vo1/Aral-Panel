@@ -11,7 +11,14 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from aral import __version__
-from aral.api import admin_router, agent_router, network_router, sub_router, user_router
+from aral.api import (
+    admin_router,
+    agent_router,
+    network_router,
+    scanner_router,
+    sub_router,
+    user_router,
+)
 from aral.api.admin_api import ensure_defaults
 from aral.config import settings
 from aral.core.autoboot import auto_bootstrap, learn_domain, valid_public_host
@@ -79,6 +86,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_router)
     app.include_router(network_router)
     app.include_router(user_router)
+    app.include_router(scanner_router)
     app.include_router(sub_router)
     app.include_router(agent_router)
 

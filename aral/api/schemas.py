@@ -169,6 +169,17 @@ class LocationsUpdate(BaseModel):
     locations: list[LocationItem] | None = None
 
 
+class ScannerStart(BaseModel):
+    link: str
+    cidr: str | None = None
+    concurrency: int | None = None
+
+
+class ScannerApply(BaseModel):
+    link: str
+    ips: list[str] = Field(default_factory=list)
+
+
 class NodeCreate(BaseModel):
     name: str
     address: str

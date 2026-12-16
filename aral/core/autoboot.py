@@ -2,9 +2,9 @@
 
 On the first boot the panel creates:
   - an owner account (admin / admin by default, or env ARAL_OWNER_USERNAME / ARAL_OWNER_PASSWORD)
-  - a default group with five ready-made configs (VLESS WS x2, Trojan WS, VMess WS,
-    VLESS HTTPUpgrade), each with its own local port and secret path
-  - an edge host for every config that follows the detected domain on port 443 (TLS)
+  - a default group with ready-made configs (VLESS / VMess / Trojan over WS,
+    HTTPUpgrade and XHTTP), each with its own local port and secret path
+  - an edge host for every config on port 443 (TLS), plus the location sets
   - one demo user so a subscription link works immediately
 
 The public domain is taken from the platform env vars when present, and is
@@ -95,6 +95,69 @@ DEFAULT_INBOUNDS: tuple[dict[str, str | int], ...] = (
         "remark": "🌙 ARAL VLESS HTTPUpgrade",
         "fingerprint": "ios",
     },
+    {
+        "tag": "aral-vless-xhttp",
+        "protocol": "vless",
+        "port": 10006,
+        "network": "xhttp",
+        "prefix": "/xh/",
+        "remark": "⚡ ARAL VLESS XHTTP",
+        "fingerprint": "chrome",
+    },
+    {
+        "tag": "aral-vmess-hu",
+        "protocol": "vmess",
+        "port": 10007,
+        "network": "httpupgrade",
+        "prefix": "/vh/",
+        "remark": "💎 ARAL VMess HTTPUpgrade",
+        "fingerprint": "firefox",
+    },
+    {
+        "tag": "aral-vmess-xhttp",
+        "protocol": "vmess",
+        "port": 10008,
+        "network": "xhttp",
+        "prefix": "/vx/",
+        "remark": "💎 ARAL VMess XHTTP",
+        "fingerprint": "edge",
+    },
+    {
+        "tag": "aral-trojan-hu",
+        "protocol": "trojan",
+        "port": 10009,
+        "network": "httpupgrade",
+        "prefix": "/th/",
+        "remark": "🔥 ARAL Trojan HTTPUpgrade",
+        "fingerprint": "safari",
+    },
+    {
+        "tag": "aral-trojan-xhttp",
+        "protocol": "trojan",
+        "port": 10010,
+        "network": "xhttp",
+        "prefix": "/tx/",
+        "remark": "🔥 ARAL Trojan XHTTP",
+        "fingerprint": "ios",
+    },
+    {
+        "tag": "aral-vless-ws-3",
+        "protocol": "vless",
+        "port": 10011,
+        "network": "ws",
+        "prefix": "/edge/",
+        "remark": "🌊 ARAL VLESS WS 3",
+        "fingerprint": "chrome",
+    },
+    {
+        "tag": "aral-vless-hu-2",
+        "protocol": "vless",
+        "port": 10012,
+        "network": "httpupgrade",
+        "prefix": "/static/",
+        "remark": "🌙 ARAL VLESS HTTPUpgrade 2",
+        "fingerprint": "firefox",
+    },
 )
 
 
@@ -184,6 +247,8 @@ def _build_default_inbound(spec: dict[str, str | int], port: int) -> Inbound:
         stream["wsSettings"] = {"path": path, "heartbeatPeriod": 30}
     elif network == "httpupgrade":
         stream["httpupgradeSettings"] = {"path": path}
+    elif network == "xhttp":
+        stream["xhttpSettings"] = {"path": path, "mode": "auto"}
     blob: dict = {}
     if spec["protocol"] == "vless":
         blob["decryption"] = "none"

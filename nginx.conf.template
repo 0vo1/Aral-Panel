@@ -29,9 +29,10 @@ http {
   }
 
   server {
-    # Public proxy ports (443, 2053, 2058, 2083, 8443, 8080, 8000 ...).
-    # Written by entrypoint.sh so every port reaches the same routes below.
-    include /etc/nginx/listen.inc;
+    # Railway routes its HTTPS domain to the container PORT (default 8080).
+    listen __PORT__ default_server;
+    listen [::]:__PORT__ default_server ipv6only=on;
+    #__EXTRA_LISTEN__
 
     # Railway health check: answers at once, even while the panel is still booting
     location = /healthz { return 200 "ok"; }

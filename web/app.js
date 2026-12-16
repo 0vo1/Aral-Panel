@@ -213,9 +213,10 @@ const NAV = [
   ['inbounds', 'اینباندها', '⇄', '04', ['owner', 'admin', 'reseller']],
   ['hosts', 'هاست‌ها', '⌂', '05', ['owner', 'admin', 'reseller']],
   ['locations', 'لوکیشن‌ها', '◎', '06', ['owner', 'admin', 'reseller']],
-  ['nodes', 'نودها', '⬡', '07', ['owner', 'admin', 'reseller']],
-  ['team', 'مدیران', '♟', '08', ['owner', 'admin']],
-  ['settings', 'تنظیمات', '⚙', '09', ['owner', 'admin', 'reseller']],
+  ['scanner', 'اسکنر IP تمیز', '◌', '07', ['owner', 'admin', 'reseller']],
+  ['nodes', 'نودها', '⬡', '08', ['owner', 'admin', 'reseller']],
+  ['team', 'مدیران', '♟', '09', ['owner', 'admin']],
+  ['settings', 'تنظیمات', '⚙', '10', ['owner', 'admin', 'reseller']],
 ];
 function renderShell() {
   const admin = state.admin;
@@ -268,6 +269,7 @@ function statusChip(status) {
 
 async function go(view) {
   state.view = view;
+  if (view !== 'scanner') stopScannerPolling();
   const item = NAV.find((n) => n[0] === view);
   renderShell();
   setPage(item ? item[1] : '', item ? item[3] : '01');
@@ -465,7 +467,7 @@ VIEWS.locations = async () => {
     <td><div class="row-actions"><button class="btn ghost small" onclick="A.editLocation(${idx})">ویرایش</button>
       <button class="btn danger small" onclick="A.delLocation(${idx})">حذف</button></div></td></tr>`).join('');
   setView(`<div class="panel"><h3 class="panel-title"><span class="bar"></span>حالت مولتی لوکیشن</h3>
-      <p class="muted" style="font-size:12px;line-height:1.9">برای هر لوکیشن فعال، ${data.per_location} کانفیگ ساخته می‌شود: پورت‌های ${esc(data.ports.join(' / '))} × دو حالت TLS و بدون TLS × ۵ مدل پیش‌فرض. کانفیگ‌های قبلی روی پورت 443 هم دست‌نخورده می‌مانند. اگر برای لوکیشن آدرس اختصاصی وارد نکنید، از دامنه همین پنل استفاده می‌شود.</p>
+      <p class="muted" style="font-size:12px;line-height:1.9">برای هر لوکیشن فعال، ${data.per_location} کانفیگ روی پورت 443 با TLS ساخته می‌شود (VLESS / VMess / Trojan روی WS، HTTPUpgrade و XHTTP). کانفیگ‌های قبلی روی 443 دست‌نخورده می‌مانند. اگر برای لوکیشن آدرس اختصاصی وارد نکنید، از دامنه همین پنل استفاده می‌شود.</p>
       <label class="check" style="margin-top:10px"><input type="checkbox" id="multi-location-toggle" ${data.multi_location ? 'checked' : ''}/> حالت مولتی لوکیشن فعال باشد</label>
       <div class="muted" style="font-size:12px;margin-top:8px">مجموع کانفیگ‌های پیش‌فرض با تنظیمات فعلی: ${data.total_configs}</div></div>
     <div class="section-head"><h3>کشورها / لوکیشن‌ها</h3></div>
@@ -481,10 +483,117 @@ VIEWS.locations = async () => {
   };
 };
 
+/* ---------------- clean-IP scanner ---------------- */
+const SCANNER = { timer: null };
+function stopScannerPolling() {
+  if (SCANNER.timer) clearInterval(SCANNER.timer);
+  SCANNER.timer = null;
+}
+function startScannerPolling() {
+  if (SCANNER.timer) return;
+  SCANNER.timer = setInterval(async () => {
+    try {
+      if (state.view !== 'scanner') { stopScannerPolling(); return; }
+      state.data.scanner = await api('/api/scanner');
+      const active = document.activeElement;
+      const typing = active && active.id && String(active.id).startsWith('scan-') && active.closest('#view');
+      if (typing) { readScannerForm(); return; }
+      renderScannerView();
+      if (!state.data.scanner.running) stopScannerPolling();
+    } catch { stopScannerPolling(); }
+  }, 1200);
+}
+function readScannerForm() {
+  const link = $('#scan-link');
+  if (!link) return;
+  state.scannerForm = {
+    link: link.value,
+    cidr: $('#scan-cidr') ? $('#scan-cidr').value : '',
+    workers: $('#scan-workers') ? $('#scan-workers').value : '',
+  };
+}
+function renderScannerView() {
+  readScannerForm();
+  const d = state.data.scanner || {};
+  const f = state.scannerForm || {};
+  const defaults = d.defaults || { cidr: '69.46.46.0/24', concurrency: 12 };
+  const configs = d.configs || [];
+  const link = f.link != null ? f.link : (configs[0] ? configs[0].link : '');
+  const cidr = f.cidr != null ? f.cidr : defaults.cidr;
+  const workers = f.workers != null ? f.workers : defaults.concurrency;
+  const pct = d.total ? Math.round(((d.checked || 0) / d.total) * 100) : 0;
+  const elapsed = d.started_at ? Math.max(0, Math.round(((d.finished_at || Date.now()) - d.started_at) / 1000)) : 0;
+  const results = d.results || [];
+  const recent = d.recent || [];
+  const cleanCount = d.clean_hosts || 0;
+  const cleanIps = d.clean_ips || [];
+  setPage('اسکنر IP تمیز', '07', `<span class="chip">${cleanCount} کانفیگ IP تمیز</span>`);
+  const selectedIdx = configs.findIndex((c) => c.link === link);
+  const resultRows = results.map((r, i) => `<tr>
+    <td class="usage">${i + 1}</td>
+    <td class="usage" dir="ltr"><b>${esc(r.ip)}</b></td>
+    <td class="usage">${r.latency} ms</td>
+    <td class="usage">${esc((r.samples || []).join(' / '))} ms</td></tr>`).join('');
+  const recentChips = recent.slice(0, 12).map((r) => `<span class="chip ${r.ok ? 'ok' : 'bad'}" dir="ltr">${esc(r.ip)}${r.ok ? ' · ' + r.latency + 'ms' : ''}</span>`).join(' ');
+  setView(`
+    <div class="panel" style="margin-bottom:12px">
+      <h3 class="panel-title"><span class="bar"></span>اسکنر IP تمیز ریلوی</h3>
+      <p class="muted" style="font-size:12px;line-height:1.9;margin:0">یک لینک VLESS (نوع WS) بدهید تا رنج آی‌پی ریلوی اسکن شود. هر IP سه بار کامل آزمایش می‌شود: اتصال TCP، هندشیک TLS با SNI همان دامنه، ارتقای WebSocket و پاسخ ۲۰۴ گوگل از داخل تونل. نتایج بر اساس تأخیر مرتب می‌شوند و با «افزودن به کانفیگ‌ها»، همان کانفیگ با آدرس IP تمیز و همان SNI و مسیر قبلی به اشتراک اضافه می‌شود. روش اسکن بر پایه پروژه‌های Railynx و NightLine-Railway است.</p>
+    </div>
+    <div class="panel" style="margin-bottom:12px">
+      <h3 class="panel-title"><span class="bar"></span>تنظیمات اسکن</h3>
+      <div class="field"><label>کانفیگ آماده (VLESS WS از همین پنل)</label>
+        <select class="input" id="scan-config" onchange="A.scanPickConfig(this.value)">
+          <option value="">— انتخاب از کانفیگ‌های آماده —</option>
+          ${configs.map((c, i) => `<option value="${i}" ${i === selectedIdx ? 'selected' : ''}>${esc(c.label)} (${esc(c.user)})</option>`).join('')}
+        </select></div>
+      <div class="field"><label>لینک VLESS برای اسکن</label>
+        <textarea class="input" id="scan-link" rows="2" dir="ltr" spellcheck="false" placeholder="vless://uuid@domain:443?security=tls&type=ws&host=...&path=/...">${esc(link)}</textarea></div>
+      <div class="row-2">
+        <div class="field"><label>رنج آی‌پی (CIDR)</label><input class="input" id="scan-cidr" value="${esc(cidr)}" dir="ltr" placeholder="69.46.46.0/24" /></div>
+        <div class="field"><label>تعداد کارگر هم‌زمان (۱ تا ۳۲)</label><input class="input" id="scan-workers" type="number" min="1" max="32" value="${esc(workers)}" /></div>
+      </div>
+      <div class="head-actions">
+        <button class="btn primary small" onclick="A.startScan()" ${d.running ? 'disabled' : ''}>شروع اسکن ←</button>
+        <button class="btn ghost small" onclick="A.cancelScan()" ${d.running ? '' : 'disabled'}>لغو اسکن</button>
+      </div>
+      ${d.mode === 'ping' ? '<div class="hint-box" style="margin-top:10px">این لینک WebSocket نیست؛ برای آن فقط تأخیر TLS اندازه‌گیری می‌شود و تأیید کامل ۲۰۴ انجام نمی‌شود.</div>' : ''}
+    </div>
+    <div class="panel" style="margin-bottom:12px">
+      <h3 class="panel-title"><span class="bar"></span>وضعیت اسکن
+        ${d.running ? '<span class="chip warn">در حال اجرا</span>' : (d.finished_at ? '<span class="chip ok">پایان یافته</span>' : '')}
+      </h3>
+      <div class="bar" style="height:8px"><i style="width:${pct}%"></i></div>
+      <div class="muted" style="font-size:12px;margin-top:8px">بررسی‌شده ${d.checked || 0} از ${d.total || 0} · سالم ${d.alive || 0} · ناموفق ${d.failed || 0} · زمان ${elapsed} ثانیه ${d.cidr ? '· رنج ' + esc(d.cidr) : ''}</div>
+      ${d.last_error ? `<div class="hint-box" style="margin-top:8px">خطا: ${esc(d.last_error)}</div>` : ''}
+      ${recent.length ? `<div style="margin-top:10px;display:flex;flex-wrap:wrap;gap:5px">${recentChips}</div>` : ''}
+    </div>
+    <div class="section-head"><h3>آی‌پی‌های تمیز (${results.length})</h3></div>
+    <div class="table-wrap">${results.length ? `<div class="table-scroll"><table><thead><tr>
+      <th>#</th><th>IP</th><th>تأخیر</th><th>نمونه‌ها</th></tr></thead><tbody>${resultRows}</tbody></table></div>`
+      : emptyState('هنوز آی‌پی سالمی پیدا نشده است. اگر همه رد شدند، دامنه/SNI لینک یا رنج را عوض کنید.', '<div class="code">results = 0</div>')}</div>
+    <div class="panel" style="margin-top:12px">
+      <div class="head-actions">
+        <label class="muted" style="font-size:12px">تعداد IP برتر برای افزودن:</label>
+        <input class="input" id="scan-topn" type="number" min="1" max="20" value="3" style="width:80px" />
+        <button class="btn primary small" onclick="A.applyScanTop()" ${results.length ? '' : 'disabled'}>افزودن به کانفیگ‌ها</button>
+        <button class="btn ghost small" onclick="A.copyScanIps()" ${results.length ? '' : 'disabled'}>کپی IPها</button>
+        <button class="btn danger small" onclick="A.clearClean()" ${cleanCount ? '' : 'disabled'}>پاک کردن IPهای تمیز</button>
+      </div>
+      ${cleanCount ? `<div class="muted" style="font-size:12px;margin-top:10px">الان ${cleanCount} کانفیگ IP تمیز در اشتراک‌ها فعال است: <span class="mono">${esc(cleanIps.join(', '))}</span></div>` : '<div class="muted" style="font-size:12px;margin-top:10px">هنوز کانفیگ IP تمیز ساخته نشده است.</div>'}
+    </div>`);
+}
+
+VIEWS.scanner = async () => {
+  state.data.scanner = await api('/api/scanner');
+  renderScannerView();
+  if (state.data.scanner.running) startScannerPolling();
+};
+
 VIEWS.nodes = async () => {
   const nodes = await api('/api/nodes');
   state.data.nodes = nodes;
-  setPage('نودها', '07', `<span class="chip">${nodes.length} نود</span>
+  setPage('نودها', '08', `<span class="chip">${nodes.length} نود</span>
     <button class="btn primary small" onclick="A.newNode()">+ نود جدید</button>`);
   const rows = nodes.map((n) => `<tr>
     <td><b>${esc(n.name)}</b></td>
@@ -505,7 +614,7 @@ VIEWS.team = async () => {
   const admins = await api('/api/admins');
   state.data.admins = admins;
   const isOwner = state.admin.role === 'owner';
-  setPage('مدیران', '08', `<span class="chip">${admins.length} مدیر</span>
+  setPage('مدیران', '09', `<span class="chip">${admins.length} مدیر</span>
     ${isOwner ? '<button class="btn primary small" onclick="A.editAdmin(null)">+ مدیر جدید</button>' : ''}`);
   const rows = admins.map((a) => `<tr>
     <td><b>${esc(a.username)}</b></td>
@@ -523,7 +632,7 @@ VIEWS.settings = async () => {
   const [settings, keys] = await Promise.all([api('/api/settings'), api('/api/api-keys')]);
   const isOwner = state.admin.role === 'owner';
   state.data.settings = settings;
-  setPage('تنظیمات', '09', '<span class="chip">SYSTEM CONFIG</span>');
+  setPage('تنظیمات', '10', '<span class="chip">SYSTEM CONFIG</span>');
   const keyRows = keys.map((k) => `<tr>
     <td><b>${esc(k.name)}</b></td>
     <td class="usage">aral_${esc(k.prefix)}_…</td>
@@ -782,6 +891,71 @@ A.delLocation = (idx) => {
   api('/api/locations', { method: 'PUT', body: { locations: list } })
     .then(async () => { toast('حذف شد'); await go('locations'); })
     .catch((err) => toast(err.message, true));
+};
+
+A.scanPickConfig = (idx) => {
+  const d = state.data.scanner || {};
+  const cfg = (d.configs || [])[Number(idx)];
+  if (!cfg) return;
+  const el = $('#scan-link');
+  if (el) el.value = cfg.link;
+  state.scannerForm = { ...(state.scannerForm || {}), link: cfg.link };
+};
+A.startScan = async () => {
+  readScannerForm();
+  const f = state.scannerForm || {};
+  const link = String(f.link || '').trim();
+  if (!link) return toast('اول یک لینک VLESS بدهید', true);
+  try {
+    const res = await api('/api/scanner/start', { method: 'POST', body: {
+      link, cidr: String(f.cidr || '').trim(), concurrency: Number(f.workers || 12),
+    } });
+    state.data.scanner = res;
+    state.scannerForm = { link, cidr: res.cidr || f.cidr || '', workers: String(res.concurrency || f.workers || 12) };
+    startScannerPolling();
+    renderScannerView();
+    toast('اسکن شروع شد');
+  } catch (err) { toast(err.message, true); }
+};
+A.cancelScan = async () => {
+  try {
+    const res = await api('/api/scanner/cancel', { method: 'POST' });
+    state.data.scanner = res;
+    stopScannerPolling();
+    renderScannerView();
+    toast('اسکن لغو شد؛ نتایج تا این لحظه ماند');
+  } catch (err) { toast(err.message, true); }
+};
+A.applyScanTop = async () => {
+  const d = state.data.scanner || {};
+  const results = d.results || [];
+  if (!results.length) return toast('هنوز IP سالمی پیدا نشده است', true);
+  readScannerForm();
+  const link = String((state.scannerForm || {}).link || '').trim();
+  if (!link) return toast('لینک VLESS خالی است', true);
+  const topN = Math.max(1, Math.min(20, Number($('#scan-topn') ? $('#scan-topn').value : 3) || 3));
+  const ips = results.slice(0, topN).map((r) => r.ip);
+  if (!confirm('این ' + ips.length + ' آی‌پی به عنوان کانفیگ‌های IP تمیز جایگزین شوند؟')) return;
+  try {
+    const res = await api('/api/scanner/apply', { method: 'POST', body: { link, ips } });
+    toast(res.created + ' کانفیگ IP تمیز ساخته شد');
+    state.data.scanner = await api('/api/scanner');
+    renderScannerView();
+  } catch (err) { toast(err.message, true); }
+};
+A.copyScanIps = () => {
+  const ips = ((state.data.scanner || {}).results || []).map((r) => r.ip);
+  if (!ips.length) return toast('نتیجه‌ای برای کپی نیست', true);
+  copyText(ips.join('\n'));
+};
+A.clearClean = async () => {
+  if (!confirm('همه کانفیگ‌های IP تمیز حذف شوند؟')) return;
+  try {
+    await api('/api/scanner/clean', { method: 'DELETE' });
+    state.data.scanner = await api('/api/scanner');
+    renderScannerView();
+    toast('حذف شد');
+  } catch (err) { toast(err.message, true); }
 };
 
 A.newNode = () => {
